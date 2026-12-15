@@ -39,7 +39,8 @@ const routes = {
   hi: { route: "direct", reply: "HELLO" },
   ask: { route: "claude", reply: "asking", claudeReason: "architecture", claudePrompt: "Q-ask" },
   design: { route: "review_then_code", reply: "reviewing", claudePrompt: "Q-design", codexSummary: "设计实现", codexPrompt: "DO-design" },
-  build: codex("build"), fix: codex("fix"), slow: codex("slow"), fail: codex("fail")
+  build: codex("build"), fix: codex("fix"), slow: codex("slow"), fail: codex("fail"),
+  plannerfail: { route: "direct", reply: "GEMINI-FALLBACK" }
 };
 console.log(JSON.stringify(routes[prompt.split("\\n").at(-1)] ?? { route: "direct", reply: "UNKNOWN" }));
 `;
@@ -48,7 +49,27 @@ const CODEX = `
 const argv = process.argv.slice(2);
 if (argv.includes("--version")) { console.log("codex-cli 0.0-test"); process.exit(0); }
 const stdin = argv.at(-1) === "-" ? fs.readFileSync(0, "utf8") : "";
-fs.appendFileSync(process.env.HOME + "/codex-calls.jsonl", JSON.stringify({ argv, cwd: process.cwd(), stdin, pid: process.pid }) + "\\n");
+const schemaAt = argv.indexOf("--output-schema");
+const schema = schemaAt >= 0 ? JSON.parse(fs.readFileSync(argv[schemaAt + 1], "utf8")) : undefined;
+fs.appendFileSync(process.env.HOME + "/codex-calls.jsonl", JSON.stringify({ argv, cwd: process.cwd(), stdin, pid: process.pid, schema }) + "\\n");
+if (schema) {
+  // Planner call: answer with the neutral route names, or the old ones for "legacy".
+  const last = stdin.split("\\n").at(-1);
+  if (last === "plannerfail") { console.error("planner unavailable"); process.exit(2); }
+  const none = { executorSummary: null, executorPrompt: null, advisorReason: null, advisorPrompt: null };
+  const exec = name => ({ ...none, route: "executor", reply: "working", executorSummary: "任务" + name, executorPrompt: "DO-" + name });
+  const plans = {
+    hi: { ...none, route: "direct", reply: "CODEX-HELLO" },
+    ask: { ...none, route: "advisor", reply: "asking", advisorReason: "architecture", advisorPrompt: "Q-ask" },
+    design: { route: "review_then_execute", reply: "reviewing", advisorReason: null, advisorPrompt: "Q-design",
+      executorSummary: "设计实现", executorPrompt: "DO-design" },
+    build: exec("build"),
+    legacy: { route: "codex", reply: "working", codexSummary: "旧字段", codexPrompt: "DO-legacy" }
+  };
+  const answer = stdin.includes("# 执行报告") ? { route: "direct", reply: "CODEX-ACCEPTED" } : plans[last] ?? { ...none, route: "direct", reply: "UNKNOWN" };
+  fs.writeFileSync(argv[argv.indexOf("-o") + 1], JSON.stringify(answer));
+  process.exit(0);
+}
 console.log("session id: ${SESSION}\\nuser\\n" + (stdin || argv.at(-1)) + "\\ncodex\\nworking");
 if (stdin.includes("DO-slow")) await new Promise(r => setTimeout(r, 60000));
 if (stdin.includes("DO-fail")) process.exit(3);

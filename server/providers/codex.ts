@@ -1,10 +1,12 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
 import type { ModelOption } from "../types.js";
 import { CODEX_DISPATCH_SCRIPT, CODEX_SHIM_SCRIPT, HOME } from "./paths.js";
+import { runProcess, type ProcessResult } from "./process.js";
 import type { ProviderAdapter } from "./types.js";
 
 const execFileAsync = promisify(execFile);
@@ -173,6 +175,42 @@ export function spawnCodexResume(input: {
   });
   fs.closeSync(outFd);
   return child;
+}
+
+export function resolveCodexBin(): string {
+  return process.env.CODEX_BIN || "codex";
+}
+
+/**
+ * One read-only, ephemeral Codex turn whose final message must match `schema`.
+ * Calls the CLI directly rather than through codex-exec-shim.mjs, so the
+ * executor's permission switches and model choice never apply here.
+ * Resolves with the final message as stdout.
+ */
+export async function runCodexOnce(input: {
+  model: string;
+  effort: string;
+  prompt: string;
+  schema: object;
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}): Promise<ProcessResult> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "triad-codex-"));
+  try {
+    const schemaPath = path.join(dir, "schema.json");
+    const outputPath = path.join(dir, "output.txt");
+    fs.writeFileSync(schemaPath, JSON.stringify(input.schema), "utf8");
+    const args = ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+      "-m", input.model, "-c", `model_reasoning_effort="${input.effort}"`,
+      "--output-schema", schemaPath, "-o", outputPath, "-"];
+    const result = await runProcess(resolveCodexBin(), args, { cwd: input.cwd, env: input.env, timeoutMs: input.timeoutMs, input: input.prompt });
+    if (result.spawnError !== undefined || result.code !== 0) return result;
+    const output = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, "utf8") : "";
+    return { ...result, stdout: output };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function extractCodexSessionId(logPath: string): string | null {

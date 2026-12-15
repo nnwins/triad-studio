@@ -19,7 +19,16 @@ test("classic baseline: permission switches", { timeout: 90000 }, async t => {
     return body.config?.permissions ?? body.permissions;
   };
 
-  await t.test("geminiTurbo: router runs in auto mode, acceptance stays plan, others untouched", async () => {
+  // The one intended change from the original classic behavior: geminiTurbo and fullAccess
+  // used to run the router with `--mode auto --dangerously-skip-permissions`. The planner is
+  // now always read-only, so it stays in plan mode with no permission bypass.
+  const assertPlannerReadOnly = argv => {
+    assert.equal(argv[argv.indexOf("--mode") + 1], "plan");
+    assert.ok(!argv.includes("--dangerously-skip-permissions"));
+    assert.deepEqual(argv, routerArgs(argv.at(-1)));
+  };
+
+  await t.test("geminiTurbo: planner stays read-only, acceptance stays plan, others untouched", async () => {
     const permissions = await setPermissions({ geminiTurbo: true });
     assert.deepEqual(permissions, { fullAccess: false, geminiTurbo: true, claudeAutoApprove: false,
       codexAutoApprove: false, codexReadOnly: false });
@@ -27,15 +36,14 @@ test("classic baseline: permission switches", { timeout: 90000 }, async t => {
     let before = agyCalls().length;
     const [, direct] = await s.send("turbo", "hi");
     assert.equal(direct.reply, "HELLO");
-    const router = agyCalls()[before];
-    assert.deepEqual(router.argv, routerArgs(router.argv.at(-1), TURBO));
+    assertPlannerReadOnly(agyCalls()[before].argv);
 
     before = agyCalls().length;
     const codexBefore = codexCalls().length;
     const [, review] = await s.send("turbo-review", "design");
     assert.equal(review.routedTo, "review_then_code");
     const calls = agyCalls().slice(before);
-    assert.deepEqual(calls[0].argv, routerArgs(calls[0].argv.at(-1), TURBO));
+    assertPlannerReadOnly(calls[0].argv);
     assert.deepEqual(calls[1].argv, ["--model", "claude-opus-5-5-medium", "--mode", "plan", "--effort", "medium", "-p", calls[1].argv.at(-1)]);
     await wait(() => agyCalls().some(c => c.argv.at(-1).includes("# 执行报告")), "turbo acceptance");
     const acceptance = agyCalls().find(c => c.argv.at(-1).includes("# 执行报告"));
@@ -46,7 +54,7 @@ test("classic baseline: permission switches", { timeout: 90000 }, async t => {
   });
 
   let fullJob;
-  await t.test("fullAccess: all three agents skip approvals", async () => {
+  await t.test("fullAccess: advisor and executor skip approvals, planner stays read-only", async () => {
     const permissions = await setPermissions({ geminiTurbo: true, claudeAutoApprove: true, codexAutoApprove: true });
     assert.deepEqual(permissions, { fullAccess: true, geminiTurbo: true, claudeAutoApprove: true,
       codexAutoApprove: true, codexReadOnly: false });
@@ -55,7 +63,7 @@ test("classic baseline: permission switches", { timeout: 90000 }, async t => {
     const [, advice] = await s.send("full-advisor", "ask");
     assert.equal(advice.output, "ADVICE-OK");
     const [router, consult] = agyCalls().slice(before);
-    assert.deepEqual(router.argv, routerArgs(router.argv.at(-1), TURBO));
+    assertPlannerReadOnly(router.argv);
     assert.deepEqual(consult.argv, ["--model", "claude-opus-5-5-medium", "--mode", "plan", "--effort", "medium",
       ...TURBO, "-p", consult.argv.at(-1)]);
 

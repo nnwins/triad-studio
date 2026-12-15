@@ -1,3 +1,5 @@
+import type { RolesConfig } from "./roles/config.js";
+
 export interface StudioConfig {
   permissions: {
     fullAccess: boolean;
@@ -27,6 +29,10 @@ export interface StudioConfig {
   quotaCacheTtlSeconds: number;
   studioPort: number;
   observatoryUrl: string;
+  /** Effective roles. Configs saved before roles existed resolve to the classic preset. */
+  roles?: RolesConfig;
+  /** Not stored: explains why stored roles were replaced or adjusted. */
+  rolesWarning?: string;
 }
 
 export interface ModelOption {

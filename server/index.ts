@@ -30,6 +30,7 @@ import {
   resolveAttachmentFile,
   saveAttachment,
   saveConfig,
+  ConfigError,
   saveIntervention,
   safeId,
   setAutoTitleListener,
@@ -197,8 +198,15 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/config" && req.method === "PUT") {
-      const body = (await readBody(req)) as Partial<StudioConfig>;
-      const next = saveConfig(body);
+      const body = (await readBody(req)) as Parameters<typeof saveConfig>[0];
+      let next: StudioConfig;
+      try {
+        next = saveConfig(body);
+      } catch (err) {
+        if (!(err instanceof ConfigError)) throw err;
+        sendJson(res, 400, { ok: false, error: err.message });
+        return;
+      }
       const snap = await collectSnapshot({ forceQuota: false, simActiveRuns, simLedger });
       broadcastSnapshot(snap);
       sendJson(res, 200, next);
@@ -402,7 +410,7 @@ const server = http.createServer(async (req, res) => {
       const result = enqueueTurn({
         taskId, taskType: String(body.taskType), cwd: body.cwd as string | undefined, record,
         summary: (body.taskSummary as string | undefined)?.trim() || conversation.title,
-        initial: starting ? { cwd: String(body.cwd), model: readConfig().gemini.model } : undefined,
+        initial: starting ? { cwd: String(body.cwd), model: readConfig().roles!.planner.model } : undefined,
         workerId: body.workerId as string | undefined,
         changed: () => void pushLatest(false)
       });

@@ -42,7 +42,7 @@ export function watchDelivery(taskId: string, jobId: string, turn: InterventionR
     const ts = new Date().toISOString();
     const latest = current();
     saveIntervention(taskId, { ...turn, dispatchTs, resultTs: ts, status: "completed",
-      acceptance: latest ? { ts, text, model: readConfig().gemini.model } : undefined });
+      acceptance: latest ? { ts, text, model: result?.model ?? readConfig().roles!.planner.model } : undefined });
     changed();
   }
   check();
