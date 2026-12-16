@@ -19,6 +19,9 @@ export interface InterventionRecord {
   target: "gemini" | "note" | "codex" | "claude";
   text: string;
   attachments?: AttachmentRef[];
+  /** Route the planner chose, as returned to the client. */
+  route?: "direct" | "codex" | "claude" | "review_then_code";
+  /** Role slot that handled the turn; agent lookups and job links key on it. */
   routedTo?: "direct" | "codex" | "claude";
   geminiReply?: string;
   /** Model that wrote geminiReply. Older records omit it. */

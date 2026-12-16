@@ -94,6 +94,7 @@ test("codex-lead: fresh install, agy executor, resume, denials, advisor, custom 
     const record = join(data, "interventions", s.chatId("deny") + ".jsonl");
     await wait(() => lines(record).at(-1)?.acceptance, "acceptance");
     const id = lines(record).at(-1).linkedJobId;
+    assert.deepEqual([lines(record).at(-1).route, lines(record).at(-1).routedTo], [body.routedTo, "codex"]);
     const m = meta(id);
     assert.deepEqual([m.status, m.phase, m.exitCode], ["completed", "needs review", 0]);
     assert.deepEqual(m.deniedActions, [{ action: "command", displayName: "Bash" }]);
