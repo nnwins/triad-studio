@@ -280,8 +280,10 @@ async function main() {
   try {
     const res = await runAgyConsult({
       model: decision.selectedModel,
-      effort: config.claude?.effort,
-      fullAccess: Boolean(config.permissions?.claudeAutoApprove ?? config.permissions?.fullAccess),
+      // Outside the classic preset Studio passes the advisor role's effort and keeps it read-only.
+      effort: process.env.TRIAD_ADVISOR_EFFORT || config.claude?.effort,
+      fullAccess: process.env.TRIAD_ADVISOR_READ_ONLY === "1" ? false
+        : Boolean(config.permissions?.claudeAutoApprove ?? config.permissions?.fullAccess),
       prompt: composedPrompt,
       cwd: opts.cwd,
       timeoutSeconds: config.claude.maxTimeoutSeconds ?? 180

@@ -35,6 +35,8 @@ test("one chat owns routing, queued edits, parallel worker state, exact resume a
   const get = file => JSON.parse(readFileSync(file, "utf8"));
   mkdirSync(plugins, { recursive: true });
   mkdirSync(join(tri, "consults"), { recursive: true });
+  // New installs default to codex-lead; this suite covers the classic flow.
+  put(join(tri, "config.json"), { roles: { preset: "classic" } });
   put(router, `#!/usr/bin/env node
     import fs from "node:fs";
     const prompt = process.argv.at(-1);

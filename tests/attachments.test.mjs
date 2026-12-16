@@ -33,6 +33,8 @@ test("local API stores files, forwards references to both workers and replays me
   const triBody = join(home, ".triad-studio");
   mkdirSync(join(triBody, "chats"), { recursive: true });
   mkdirSync(join(triBody, "interventions"), { recursive: true });
+  // New installs default to codex-lead; this suite covers the classic workers.
+  writeFileSync(join(triBody, "config.json"), JSON.stringify({ roles: { preset: "classic" } }));
   const ts = new Date().toISOString();
   writeFileSync(join(triBody, "chats", interrupted + ".json"), JSON.stringify({ id: interrupted, cwd: home,
     pid: 0, timestamp: ts, updated: ts, status: "running", summary: "unused", model: "test" }));

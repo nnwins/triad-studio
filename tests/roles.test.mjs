@@ -156,13 +156,15 @@ test("roles: config compatibility, presets, validation and the planner", { timeo
   });
 
   await t.test("neutral and original route names both dispatch", async () => {
+    const executorCalls = () => s.agyAllCalls().filter(c => c.argv.includes("--output-format"));
     for (const [chat, text, prompt, summary] of [["lead-build", "build", "DO-build", "任务build"], ["lead-legacy", "legacy", "DO-legacy", "旧字段"]]) {
       const [status, body] = await s.send(chat, text);
       assert.equal(status, 200, JSON.stringify(body));
       assert.equal(body.routedTo, "codex");
       await wait(() => meta(body.jobId).status === "completed", chat);
-      assert.equal(codexCalls().at(-1).stdin, prompt);
+      assert.ok(executorCalls().at(-1).argv.at(-1).startsWith(prompt + "\n\n# 执行环境限制\n"));
       assert.equal(meta(body.jobId).summary, summary);
+      assert.equal(meta(body.jobId).provider, "agy");
     }
   });
 
@@ -175,7 +177,7 @@ test("roles: config compatibility, presets, validation and the planner", { timeo
     const call = plannerCall();
     assertCodexPlanner(call, ["route", "reply"]);
     assert.ok(call.stdin.startsWith("你是 Triad Studio 中负责验收的 Codex。"));
-    assert.ok(call.stdin.endsWith("# 用户原话\ndesign\n# 执行报告（仅供核对）\nEXEC-OK"));
+    assert.ok(call.stdin.endsWith("# 用户原话\ndesign\n# 执行报告（仅供核对）\nAGY-EXEC-OK"));
     const last = lines(record).at(-1);
     assert.deepEqual([last.acceptance.text, last.acceptance.model], ["CODEX-ACCEPTED", "gpt-6.3-astra"]);
   });

@@ -35,8 +35,11 @@ if (!process.send) {
   const stopped = once(child, 'close')
   child.stdin.on('error', () => {}) // A missing CLI can close stdin early.
   child.stdin.end(prompt)
+  // Classic jobs keep their original metadata; role-driven jobs also record who ran them.
+  const roleMeta = process.env.TRIAD_CODEX_MODEL ? { provider: 'codex', role: 'executor', model: process.env.TRIAD_CODEX_MODEL } : {}
+  const resumedFrom = process.env.TRIAD_RESUMED_FROM ? { resumedFrom: process.env.TRIAD_RESUMED_FROM } : {}
   const meta = { id, studioTurnId: process.env.TRIAD_STUDIO_TURN, domain, summary, args, kind: 'task',
-    pid: child.pid, cwd: process.cwd(), startedAt: new Date().toISOString(), status: 'running' }
+    pid: child.pid, cwd: process.cwd(), startedAt: new Date().toISOString(), status: 'running', ...roleMeta, ...resumedFrom }
   atomicWriteJson(metaPath, meta)
   process.send(id)
   const [exitCode] = await stopped

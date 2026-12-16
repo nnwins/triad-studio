@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 // every call so tests can pin exact command lines, working directories and input.
 export const SESSION = "11111111-2222-4333-8444-555555555555";
 export const EFFORT = 'model_reasoning_effort="xhigh"';
+export const AGY_CONV = "agy-conv-0001";
 
 const AGY = `
 const argv = process.argv.slice(2);
@@ -31,6 +32,23 @@ const p = argv.indexOf("-p");
 if (p < 0) process.exit(0);
 const prompt = argv[p + 1];
 const model = argv[argv.indexOf("--model") + 1];
+if (argv.includes("--output-format")) {
+  // Executor call: mimic agy's stream-json events, including headless auto-denials.
+  const resume = argv.indexOf("--conversation");
+  const conv = resume >= 0 ? argv[resume + 1] : "${AGY_CONV}";
+  const out = event => console.log(JSON.stringify(event));
+  const step = (i, state, tool_name, parameters, error) => out({ event: "step_update", step_update: { conversation_id: conv, step_index: i,
+    state, step_type: "tool", tool_name, tool_info: { name: tool_name, parameters, ...(error ? { error: { type: "denied", message: error } } : {}) } } });
+  out({ event: "init", conversation_id: conv, init: { model, cwd: process.cwd(), permission_mode: "request-review" } });
+  step(1, "DONE", "write_file", { Path: process.cwd() + "/note.txt" });
+  if (prompt.includes("DO-slow")) await new Promise(r => setTimeout(r, 60000));
+  if (prompt.includes("DO-fail")) { console.error("AGY_ERROR model unavailable"); process.exit(3); }
+  const denied = prompt.includes("DO-deny");
+  if (denied) step(2, "ERROR", "run_command", { CommandLine: "npm test" }, 'permission check failed for command "npm test"');
+  out({ event: "result", result: { conversation_id: conv, status: "SUCCESS", response: denied ? "" : resume >= 0 ? "AGY-RESUMED-OK" : "AGY-EXEC-OK",
+    denied_actions: denied ? [{ action: "command", display_name: "Bash" }] : [] } });
+  process.exit(0);
+}
 if (model.startsWith("claude-")) { console.log("ADVICE-OK"); process.exit(0); }
 if (model === "gemini-4-carbon-low") { console.log("测试短标题"); process.exit(0); }
 if (prompt.includes("# 执行报告")) { console.log(JSON.stringify({ route: "direct", reply: "ACCEPTED" })); process.exit(0); }
@@ -63,7 +81,9 @@ if (schema) {
     ask: { ...none, route: "advisor", reply: "asking", advisorReason: "architecture", advisorPrompt: "Q-ask" },
     design: { route: "review_then_execute", reply: "reviewing", advisorReason: null, advisorPrompt: "Q-design",
       executorSummary: "设计实现", executorPrompt: "DO-design" },
-    build: exec("build"),
+    reviewdeny: { route: "review_then_execute", reply: "reviewing", advisorReason: null, advisorPrompt: "Q-deny",
+      executorSummary: "拒绝", executorPrompt: "DO-deny" },
+    build: exec("build"), fix: exec("fix"), deny: exec("deny"), slow: exec("slow"), fail: exec("fail"),
     legacy: { route: "codex", reply: "working", codexSummary: "旧字段", codexPrompt: "DO-legacy" }
   };
   const answer = stdin.includes("# 执行报告") ? { route: "direct", reply: "CODEX-ACCEPTED" } : plans[last] ?? { ...none, route: "direct", reply: "UNKNOWN" };
@@ -76,8 +96,14 @@ if (stdin.includes("DO-fail")) process.exit(3);
 fs.writeFileSync(argv[argv.indexOf("-o") + 1], argv[1] === "resume" ? "RESUMED-OK" : "EXEC-OK");
 `;
 
-export async function startStudio(t, label = "classic") {
+// Tests pin the classic preset unless they pass { preset: null } (a fresh
+// install, no config file) or another preset name.
+export async function startStudio(t, label = "classic", { preset = "classic" } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), label + " ")));
+  if (preset) {
+    mkdirSync(join(home, ".triad-studio"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, ".triad-studio", "config.json"), JSON.stringify({ roles: { preset } }, null, 2) + "\n");
+  }
   const stub = (name, code) => {
     const file = join(home, name + ".mjs");
     writeFileSync(file, '#!/usr/bin/env node\nimport fs from "node:fs";\n' + code, { mode: 0o700 });

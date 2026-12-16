@@ -124,6 +124,8 @@ export async function dispatchCodexJob(input: {
   prompt: string;
   write: boolean;
   turnId?: string;
+  /** Extra variables for codex-dispatch.mjs and the shim, e.g. executor role overrides. */
+  env?: Record<string, string>;
 }): Promise<{ ok: boolean; jobId: string | null; output: string; error?: string }> {
   const args = [
     CODEX_DISPATCH_SCRIPT,
@@ -139,7 +141,7 @@ export async function dispatchCodexJob(input: {
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, args, {
       cwd: input.cwd,
-      env: { ...process.env, TRIAD_STUDIO_TURN: input.turnId, TRIAD_STUDIO_CODEX: input.write ? "task" : "read-only" },
+      env: { ...process.env, TRIAD_STUDIO_TURN: input.turnId, TRIAD_STUDIO_CODEX: input.write ? "task" : "read-only", ...input.env },
       timeout: 30000
     });
     const combined = `${stdout}\n${stderr}`.trim();
@@ -165,13 +167,14 @@ export function spawnCodexResume(input: {
   prompt: string;
   readOnly: boolean;
   turnId?: string;
+  env?: Record<string, string>;
 }): ChildProcess {
   const args = [CODEX_SHIM_SCRIPT, "exec", "resume", "--skip-git-repo-check", "-o", input.outputPath, input.sessionId, input.prompt];
   const outFd = fs.openSync(input.logPath, "a");
   const child = spawn(process.execPath, args, {
     cwd: input.cwd,
     stdio: ["ignore", outFd, outFd],
-    env: { ...process.env, TRIAD_STUDIO_TURN: input.turnId, TRIAD_STUDIO_CODEX: input.readOnly ? "read-only" : "task" }
+    env: { ...process.env, TRIAD_STUDIO_TURN: input.turnId, TRIAD_STUDIO_CODEX: input.readOnly ? "read-only" : "task", ...input.env }
   });
   fs.closeSync(outFd);
   return child;
@@ -182,7 +185,8 @@ export function resolveCodexBin(): string {
 }
 
 /**
- * One read-only, ephemeral Codex turn whose final message must match `schema`.
+ * One read-only, ephemeral Codex turn. When `schema` is given the final
+ * message must match it.
  * Calls the CLI directly rather than through codex-exec-shim.mjs, so the
  * executor's permission switches and model choice never apply here.
  * Resolves with the final message as stdout.
@@ -191,7 +195,7 @@ export async function runCodexOnce(input: {
   model: string;
   effort: string;
   prompt: string;
-  schema: object;
+  schema?: object;
   cwd: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
@@ -200,10 +204,10 @@ export async function runCodexOnce(input: {
   try {
     const schemaPath = path.join(dir, "schema.json");
     const outputPath = path.join(dir, "output.txt");
-    fs.writeFileSync(schemaPath, JSON.stringify(input.schema), "utf8");
+    if (input.schema) fs.writeFileSync(schemaPath, JSON.stringify(input.schema), "utf8");
     const args = ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
       "-m", input.model, "-c", `model_reasoning_effort="${input.effort}"`,
-      "--output-schema", schemaPath, "-o", outputPath, "-"];
+      ...(input.schema ? ["--output-schema", schemaPath] : []), "-o", outputPath, "-"];
     const result = await runProcess(resolveCodexBin(), args, { cwd: input.cwd, env: input.env, timeoutMs: input.timeoutMs, input: input.prompt });
     if (result.spawnError !== undefined || result.code !== 0) return result;
     const output = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, "utf8") : "";

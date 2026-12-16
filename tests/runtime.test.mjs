@@ -4,14 +4,17 @@ import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { randomUUID } from 'node:crypto'
-import { realpathSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { realpathSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 
-test('fresh install routes review → implementation → acceptance with bundled adapters', { timeout: 20000 }, async t => {
+test('classic preset on a clean HOME routes review → implementation → acceptance with bundled adapters', { timeout: 20000 }, async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'studio clean ')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
+  // New installs default to codex-lead; this test covers the classic adapters.
+  mkdirSync(join(home, '.triad-studio'), { recursive: true })
+  writeFileSync(join(home, '.triad-studio', 'config.json'), JSON.stringify({ roles: { preset: 'classic' } }))
   const stub = (name, code) => {
     const file = join(home, name + '.mjs')
     writeFileSync(file, '#!/usr/bin/env node\nimport fs from "node:fs";\n' + code, {mode: 0o700})

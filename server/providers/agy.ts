@@ -4,7 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import type { ModelOption } from "../types.js";
-import { CLAUDE_ADVISOR_SCRIPT, HOME } from "./paths.js";
+import { AGY_DISPATCH_SCRIPT, CLAUDE_ADVISOR_SCRIPT, HOME } from "./paths.js";
 import { runProcess, type ProcessResult } from "./process.js";
 import type { ProviderAdapter } from "./types.js";
 
@@ -50,6 +50,14 @@ export function agyPrintArgs(req: AgyPrintRequest): string[] {
   return args;
 }
 
+/** agy model slugs carry the effort; carbon tops out at high and Gemini maps max to xhigh. */
+export function agySlug(model: string, effort: string): string {
+  const slugEffort = model === "gemini-4-carbon" && (effort === "xhigh" || effort === "max")
+    ? "high"
+    : effort === "max" && model.startsWith("gemini-") ? "xhigh" : effort;
+  return `${model}-${slugEffort}`;
+}
+
 export function runAgyPrint(req: AgyPrintRequest, options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<ProcessResult> {
   return runProcess(resolveAgyBin(), agyPrintArgs(req), options);
 }
@@ -62,15 +70,62 @@ export function runAdvisorConsult(input: {
   prompt: string;
   heavy?: boolean;
   turnId?: string;
+  /** Advisor role outside the classic preset: its model and effort, always read-only. */
+  role?: { model: string; effort: string };
 }): Promise<ProcessResult> {
   const args = [CLAUDE_ADVISOR_SCRIPT, "--reason", input.reason, "--summary", input.summary, "--cwd", input.cwd, "--prompt", input.prompt];
-  if (input.heavy) args.push("--heavy");
+  if (input.role) args.push("--model", input.heavy ? `${input.role.model}-high` : agySlug(input.role.model, input.role.effort));
+  else if (input.heavy) args.push("--heavy");
   // Studio uses the selected model regardless of the local quota estimate.
   args.push("--force");
+  const roleEnv = input.role ? { TRIAD_ADVISOR_EFFORT: input.heavy ? "high" : input.role.effort, TRIAD_ADVISOR_READ_ONLY: "1" } : {};
   return runProcess(process.execPath, args, {
     cwd: input.cwd,
-    env: { ...process.env, TRIAD_STUDIO_TURN: input.turnId, TRIAD_STUDIO_CONSULT: "1" }
+    env: { ...process.env, TRIAD_STUDIO_TURN: input.turnId, TRIAD_STUDIO_CONSULT: "1", ...roleEnv }
   });
+}
+
+export interface AgyJobSpec {
+  summary: string;
+  /** Model slug including the effort, see agySlug. */
+  model: string;
+  effort: string;
+  mode: "plan" | "accept-edits";
+  autoApprove: boolean;
+  prompt: string;
+  turnId?: string;
+  resumedFrom?: string;
+  resume?: { jobId: string; conversationId: string; resumeId: string; phase: string };
+}
+
+/** Starts (or continues) an agy executor job through the detached agy-dispatch.mjs worker. */
+export async function dispatchAgyJob(cwd: string, spec: AgyJobSpec): Promise<{ ok: boolean; jobId: string | null; output: string; error?: string }> {
+  try {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [AGY_DISPATCH_SCRIPT, "--spec", JSON.stringify(spec)], {
+      cwd, env: { ...process.env, TRIAD_STUDIO_TURN: spec.turnId }, timeout: 30000
+    });
+    const combined = `${stdout}\n${stderr}`.trim();
+    const match = combined.match(/Job ID:\s*([A-Za-z0-9_.-]+)/);
+    return { ok: Boolean(match), jobId: match ? match[1] : null, output: combined, ...(!match ? { error: "执行者未返回任务标识" } : {}) };
+  } catch (err: unknown) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    return { ok: false, jobId: null, output: `${e.stdout ?? ""}\n${e.stderr ?? ""}`.trim(), error: e.message || String(err) };
+  }
+}
+
+/** The conversation ID from the first init event of an agy stream-json log. */
+export function extractAgySessionId(logPath: string): string | null {
+  if (!fs.existsSync(logPath)) return null;
+  for (const line of fs.readFileSync(logPath, "utf8").split("\n")) {
+    if (!line.includes('"init"')) continue;
+    try {
+      const event = JSON.parse(line) as { event?: unknown; conversation_id?: unknown; init?: { conversation_id?: unknown } };
+      if (event.event !== "init") continue;
+      const value = event.conversation_id ?? event.init?.conversation_id;
+      if (typeof value === "string" && /^[A-Za-z0-9_.:-]{1,200}$/.test(value)) return value;
+    } catch { /* partial line */ }
+  }
+  return null;
 }
 
 export async function listAgyModels(): Promise<{ gemini: ModelOption[]; claude: ModelOption[] } | null> {
@@ -121,7 +176,7 @@ export async function listAgyModels(): Promise<{ gemini: ModelOption[]; claude: 
 export const agyAdapter: ProviderAdapter = {
   id: "agy",
   logFile: "agy.log",
-  // Session recovery for agy print mode is unverified; callers must not resume.
-  supportsResume: false,
-  extractSessionId: () => null
+  // `--conversation <id>` continues a print-mode conversation with its context.
+  supportsResume: true,
+  extractSessionId: extractAgySessionId
 };

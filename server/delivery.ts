@@ -30,6 +30,10 @@ export function watchDelivery(taskId: string, jobId: string, turn: InterventionR
     try { delivery = fs.readFileSync(path.join(dir, "output.txt"), "utf8").trim(); }
     catch { return; }
     if (!delivery) return;
+    // The acceptance must know which steps the executor was not allowed to run.
+    const denied = Array.isArray(meta.deniedActions) ? meta.deniedActions as Array<{ action?: string; displayName?: string }> : [];
+    if (denied.length) delivery += "\n\n[工作台记录] 执行者被拒绝的操作（未执行，相关结果未经验证）：" +
+      denied.map(a => a.displayName || a.action).join("、");
     void review(meta.cwd, delivery).catch(error => console.error("Delivery review:", error));
   }
   async function review(cwd: string, delivery: string) {

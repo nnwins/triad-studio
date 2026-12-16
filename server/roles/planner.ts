@@ -1,4 +1,4 @@
-import { runAgyPrint } from "../providers/agy.js";
+import { agySlug, runAgyPrint } from "../providers/agy.js";
 import { runCodexOnce } from "../providers/codex.js";
 import type { ProcessResult } from "../providers/process.js";
 import type { StudioConfig } from "../types.js";
@@ -139,22 +139,19 @@ export function buildPlannerPrompt(input: PlannerInput, cwd: string, roles: Role
   return isClassicShape(roles) ? classicPrompt(input, cwd) : neutralPrompt(input, cwd, roles);
 }
 
-function agySlug(model: string, effort: string): string {
-  const slugEffort = model === "gemini-4-carbon" && (effort === "xhigh" || effort === "max")
-    ? "high"
-    : effort === "max" && model.startsWith("gemini-") ? "xhigh" : effort;
-  return `${model}-${slugEffort}`;
-}
-
 async function callPlanner(role: PlannerRoleConfig, prompt: string, schema: object, cwd: string, turnId?: string): Promise<ProcessResult> {
   const env = { ...process.env, TRIAD_STUDIO_TURN: turnId };
   if (role.provider === "codex") {
     return runCodexOnce({ model: role.model, effort: role.effort, prompt, schema, cwd, env, timeoutMs: 180000 });
   }
-  // The planner only reads context and returns JSON, so it always runs in plan mode
-  // without --dangerously-skip-permissions. This also applies to the classic preset:
+  // The planner only reads context and returns JSON, so it never gets
+  // --dangerously-skip-permissions. This also applies to the classic preset:
   // geminiTurbo / fullAccess used to switch the router to `--mode auto
   // --dangerously-skip-permissions`; they no longer widen planner access.
+  // agy ignores `--mode` together with --disable-slash-commands (it warns on
+  // stderr), so plan mode is not what keeps this call read-only. Headless print
+  // mode cannot ask for approval and auto-denies file writes and commands.
+  // The arguments stay identical to the classic router call.
   return runAgyPrint({
     model: agySlug(role.model, role.effort), effort: role.effort, mode: "plan",
     skipPermissions: false, disableSlashCommands: true, prompt

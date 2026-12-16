@@ -24,6 +24,11 @@ export interface JobMeta {
   finishedAt?: string;
   exitCode?: number;
   provider?: string;
+  role?: string;
+  model?: string;
+  /** Previous job whose result seeded this one, when it could not be resumed in place. */
+  resumedFrom?: string;
+  deniedActions?: Array<{ action: string; displayName: string }>;
   args?: unknown;
   studioResumeId?: string;
   studioReplies?: Array<{ id: string; markdown: string; ts: string }>;

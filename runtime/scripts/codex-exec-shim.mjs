@@ -12,8 +12,14 @@ let args = [...rawArgs];
 if (args[0] === "exec") {
   // A read-only Studio task must stay read-only, even when resuming.
   const studio = process.env.TRIAD_STUDIO_CODEX;
-  const readOnly = studio === "read-only" || config.permissions?.codexReadOnly === true;
-  const fullAccess = !readOnly && Boolean(config.permissions?.fullAccess || config.permissions?.codexAutoApprove);
+  // Studio sets TRIAD_CODEX_* when Codex runs as a configured executor role
+  // outside the classic preset; those values replace the per-agent fields.
+  const roleAutoApprove = process.env.TRIAD_CODEX_AUTO_APPROVE;
+  const readOnly = studio === "read-only" || (roleAutoApprove === undefined && config.permissions?.codexReadOnly === true);
+  const fullAccess = !readOnly && (roleAutoApprove !== undefined ? roleAutoApprove === "1"
+    : Boolean(config.permissions?.fullAccess || config.permissions?.codexAutoApprove));
+  const codexModel = process.env.TRIAD_CODEX_MODEL || config.codex?.model;
+  const codexEffort = process.env.TRIAD_CODEX_EFFORT || config.codex?.effort;
   const rest = args.slice(1);
   const isResume = rest[0] === "resume";
 
@@ -28,11 +34,11 @@ if (args[0] === "exec") {
       }
     }
     const injected = [];
-    if (config.codex?.model && !cleaned.includes("-m") && !cleaned.includes("--model")) {
-      injected.push("-m", config.codex.model);
+    if (codexModel && !cleaned.includes("-m") && !cleaned.includes("--model")) {
+      injected.push("-m", codexModel);
     }
-    if (config.codex?.effort) {
-      injected.push("-c", `model_reasoning_effort="${config.codex.effort}"`);
+    if (codexEffort) {
+      injected.push("-c", `model_reasoning_effort="${codexEffort}"`);
     }
     if (fullAccess) {
       injected.push("-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"');
@@ -56,11 +62,11 @@ if (args[0] === "exec") {
     }
 
     const injected = [];
-    if (config.codex?.model && !rewritten.includes("-m") && !rewritten.includes("--model")) {
-      injected.push("-m", config.codex.model);
+    if (codexModel && !rewritten.includes("-m") && !rewritten.includes("--model")) {
+      injected.push("-m", codexModel);
     }
-    if (config.codex?.effort) {
-      injected.push("-c", `model_reasoning_effort="${config.codex.effort}"`);
+    if (codexEffort) {
+      injected.push("-c", `model_reasoning_effort="${codexEffort}"`);
     }
     if (fullAccess) {
       injected.push("-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"');

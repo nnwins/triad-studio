@@ -9,3 +9,4 @@ export const runtimeScript = (name: string) => path.join(RUNTIME_DIR, "scripts",
 export const CODEX_DISPATCH_SCRIPT = runtimeScript("codex-dispatch.mjs");
 export const CODEX_SHIM_SCRIPT = runtimeScript("codex-exec-shim.mjs");
 export const CLAUDE_ADVISOR_SCRIPT = runtimeScript("claude-advisor.mjs");
+export const AGY_DISPATCH_SCRIPT = runtimeScript("agy-dispatch.mjs");

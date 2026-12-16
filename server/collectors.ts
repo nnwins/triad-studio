@@ -76,8 +76,10 @@ function readRawRoles(): unknown {
 export function readConfig(): StudioConfig {
   fs.mkdirSync(TRI_BODY_DIR, { recursive: true, mode: 0o700 });
   if (!fs.existsSync(CONFIG_PATH)) {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n", "utf8");
-    return withRoles(structuredClone(DEFAULT_CONFIG), undefined);
+    // New installations start with codex-lead. Existing configs without roles stay classic.
+    const roles = codexLeadRoles(DEFAULT_CONFIG);
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify({ ...DEFAULT_CONFIG, roles }, null, 2) + "\n", "utf8");
+    return withRoles(structuredClone(DEFAULT_CONFIG), roles);
   }
   try {
     const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
@@ -312,7 +314,7 @@ export async function collectQuota(force = false): Promise<QuotaSnapshot> {
   return task;
 }
 
-function normalizeProjectCwd(rawCwd: string | undefined): string {
+export function normalizeProjectCwd(rawCwd: string | undefined): string {
   const trimmed = (rawCwd || "").trim();
   if (!trimmed) return path.join(HOME, "Documents", "triad-studio");
   if (trimmed === "~") return HOME;
@@ -413,7 +415,7 @@ function readCodexJobs(): { active: ActiveRun[]; entries: LedgerEntry[] } {
           from: "gemini",
           to: "codex",
           domain: "coding",
-          model: "codex-pro",
+          model: meta.model || "codex-pro",
           summary,
           cwd: meta.cwd || "",
           startedAt,
@@ -430,7 +432,7 @@ function readCodexJobs(): { active: ActiveRun[]; entries: LedgerEntry[] } {
           channel: "codex",
           domain: meta.kind === "review" || meta.kind === "adversarial-review" ? "review" : "coding",
           kind: meta.kind || "task",
-          model: "codex-pro",
+          model: meta.model || "codex-pro",
           status,
           summary,
           cwd: meta.cwd || "",
@@ -1080,6 +1082,8 @@ export async function resumeCodexTaskInPlace(input: {
   prompt: string;
   cwd?: string;
   onFinished?: () => void;
+  /** Executor role overrides for the Codex shim outside the classic preset. */
+  env?: Record<string, string>;
 }): Promise<{ ok: boolean; jobId: string | null; interrupted: boolean; resumedSessionId: string | null; error?: string }> {
   const cleanId = safeId(input.jobId);
   if (!cleanId) return { ok: false, jobId: null, interrupted: false, resumedSessionId: null, error: "无效任务标识" };
@@ -1134,7 +1138,7 @@ export async function resumeCodexTaskInPlace(input: {
   const wasReadOnly = Array.isArray(meta.args) && meta.args.some((arg, i, args) =>
     (arg === "-s" || arg === "--sandbox") && args[i + 1] === "read-only"
   );
-  const child = spawnCodexResume({ cwd, logPath, outputPath, sessionId, prompt: input.prompt, readOnly: wasReadOnly, turnId: input.turnId });
+  const child = spawnCodexResume({ cwd, logPath, outputPath, sessionId, prompt: input.prompt, readOnly: wasReadOnly, turnId: input.turnId, env: input.env });
 
   const nextMeta = {
     ...meta,
@@ -1259,6 +1263,8 @@ export async function dispatchCodexTask(input: {
   summary: string;
   prompt: string;
   write?: boolean;
+  /** Executor role overrides; when set, the role's permission replaces codexReadOnly. */
+  env?: Record<string, string>;
 }): Promise<{ ok: boolean; jobId: string | null; output: string; error?: string }> {
   if (!fs.existsSync(CODEX_DISPATCH_SCRIPT)) {
     return { ok: false, jobId: null, output: "", error: "codex-dispatch.mjs not found" };
@@ -1268,9 +1274,9 @@ export async function dispatchCodexTask(input: {
     return { ok: false, jobId: null, output: "", error: `目录不存在：${targetCwd}` };
   }
   // Record the effective mode in the job metadata so a later resume cannot broaden it.
-  const write = Boolean(input.write) && !readConfig().permissions.codexReadOnly;
+  const write = Boolean(input.write) && (input.env ? true : !readConfig().permissions.codexReadOnly);
   const result = await dispatchCodexJob({ cwd: targetCwd, domain: input.domain || "coding", summary: input.summary.slice(0, 120),
-    prompt: input.prompt, write, turnId: input.turnId });
+    prompt: input.prompt, write, turnId: input.turnId, env: input.env });
   if (result.jobId && !input.turnId) {
     scheduleAutoTitle(result.jobId, `${input.summary}\n\n${input.prompt}`, true);
   }
@@ -1284,6 +1290,8 @@ export async function startClaudeConsult(input: {
   summary: string;
   prompt: string;
   heavy?: boolean;
+  /** Advisor role model outside the classic preset; forces read-only. */
+  role?: { model: string; effort: string };
 }): Promise<{
   ok: boolean;
   exitCode: number;
@@ -1302,7 +1310,7 @@ export async function startClaudeConsult(input: {
 
   const started = Date.now();
   const result = await runAdvisorConsult({ cwd: targetCwd, reason: input.reason || "aesthetic", summary: input.summary.slice(0, 120),
-    prompt: input.prompt, heavy: input.heavy, turnId: input.turnId });
+    prompt: input.prompt, heavy: input.heavy, turnId: input.turnId, role: input.role });
   if (result.spawnError !== undefined) {
     return { ok: false, exitCode: 1, output: "", error: result.spawnError };
   }
