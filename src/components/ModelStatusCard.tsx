@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ActiveRun, LedgerEntry, StudioConfig } from "../types";
 import { AGENT_BRAND, AgentLogo, type Agent } from "../ui";
 import { formatElapsed } from "../utils/format";
+import { ROLE_LABELS, ROLE_NAMES, roleAgent } from "../roles";
 
 const agents = ["claude", "gemini", "codex"] as const;
 // One SVG coordinate system follows the three equal-width model columns.
@@ -70,10 +71,12 @@ export function ModelStatusCard({ config, ledger, runs, selected, selectedTaskId
         const run = runs.find(item => item.agent === agent || item.to === agent);
         const state = run ? "running" : runs.some(item => item.from === agent) ? "thinking"
           : finished.has(agent) ? "done" : "idle";
-        const model = run?.model || config[agent]?.model || AGENT_BRAND[agent].name;
+        const held = config.roles ? ROLE_NAMES.filter(name => roleAgent(config.roles![name]) === agent) : [];
+        const model = run?.model || (held.length ? config.roles![held[0]].model : config[agent]?.model) || AGENT_BRAND[agent].name;
+        const roleText = held.map(name => t(ROLE_LABELS[name])).join(" / ");
         return <button type="button" key={agent} className="sp-model-node" data-state={state}
           aria-label={t("筛选 {name} 任务", { name: AGENT_BRAND[agent].name })} aria-pressed={selected === agent}
-          data-tip={model + " · " + t(state === "running" ? "运行中" : state === "done" ? "已完成" : state === "thinking" ? "思考" : "待命")}
+          data-tip={(roleText ? roleText + " · " : "") + model + " · " + t(state === "running" ? "运行中" : state === "done" ? "已完成" : state === "thinking" ? "思考" : "待命")}
           onClick={() => onSelect(selected === agent ? "all" : agent)}>
           <span className="sp-node-mark"><AgentLogo agent={agent} size="lg" monochrome={state === "idle" && selected !== agent} /></span>
           <span>{AGENT_BRAND[agent].name}</span>

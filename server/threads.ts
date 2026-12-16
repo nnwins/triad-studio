@@ -1,5 +1,6 @@
 import type { ActiveRun, LedgerEntry } from "./types.js";
 import type { InterventionRecord } from "./streamParser.js";
+import { CLASSIC_SLOTS, SLOT_ROLES, type SlotAgents } from "./roles/config.js";
 
 type Turn = { owner: string; record: InterventionRecord };
 type Status = LedgerEntry["status"];
@@ -18,7 +19,8 @@ const attention = (status: Status) => status === "failed" || status === "blocked
 // replies and children. Resolve the whole chain before pagination or filtering.
 export function groupThreads(
   entries: Map<string, LedgerEntry>, runs: ActiveRun[],
-  records: Map<string, InterventionRecord[]>, matchesReport: (id: string, reply: string) => boolean
+  records: Map<string, InterventionRecord[]>, matchesReport: (id: string, reply: string) => boolean,
+  slots: SlotAgents = CLASSIC_SLOTS
 ) {
   const owners = new Map<string, Turn>();
   const links = new Map<string, Turn>();
@@ -69,10 +71,11 @@ export function groupThreads(
     for (const turn of turns) {
       if (turn.status !== "running" || turn.queued || turn.target === "note") continue;
       if (runs.some(r => r.studioTurnId === turn.id)) continue;
-      const agent = turn.routedTo && turn.routedTo !== "direct" ? turn.routedTo : turn.target;
+      const slot = turn.routedTo && turn.routedTo !== "direct" ? turn.routedTo : turn.target;
+      const agent = slots[slot];
       const id = "turn-" + turn.id;
-      active.set(id, { id, conversationId: entry.id, agent, from: "gemini", to: agent,
-        domain: entry.domain, model: agent === entry.channel ? entry.model : "", cwd: entry.cwd,
+      active.set(id, { id, conversationId: entry.id, agent, from: slots.gemini, to: agent, role: SLOT_ROLES[slot],
+        domain: entry.domain, model: slot === entry.channel ? entry.model : "", cwd: entry.cwd,
         startedAt: turn.ts, source: "tri-body-active", summary: entry.summary });
     }
   }
@@ -87,12 +90,12 @@ export function groupThreads(
     const lastTarget = turns.slice().reverse().find(t => t.linkedJobId && codex.some(m => m.id === t.linkedJobId))?.linkedJobId;
     thread.codexId = liveJobs[0]?.id ?? lastTarget ?? codex[0]?.id;
     entry.runningCodexIds = liveJobs.map(job => job.id);
-    const participants = new Set(members.map(m => m.channel));
+    const participants = new Set(members.map(m => m.agent ?? slots[m.channel]));
     for (const run of running) participants.add(run.agent);
     for (const turn of turns) {
-      if (turn.target !== "note") participants.add(turn.target);
-      if (turn.replyMarkdown) participants.add("claude");
-      if (turn.routedTo && turn.routedTo !== "direct") participants.add(turn.routedTo);
+      if (turn.target !== "note") participants.add(slots[turn.target]);
+      if (turn.replyMarkdown) participants.add(slots.claude);
+      if (turn.routedTo && turn.routedTo !== "direct") participants.add(slots[turn.routedTo]);
     }
     entry.participants = [...participants];
     if (!latest) continue;
@@ -104,6 +107,7 @@ export function groupThreads(
       m.id === latest.linkedJobId || (m.id === entry.id && m.channel === "codex" &&
         !latest.linkedJobId && (latest.target === "codex" || latest.routedTo === "codex")));
     const failed = results.find(m => attention(m.status));
+    if (results.some(m => m.needsReview)) entry.needsReview = true;
     const busy = running.length || turns.some(t => t.status === "running") || members.some(m => m.status === "running");
     entry.status = busy ? "running" : latest.status && attention(latest.status) ? latest.status :
       failed?.status ?? (results.some(m => m.status === "cancelled") ? "cancelled" : latest.status ?? "completed");

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { AGENT_NAMES, CLASSIC_SLOTS, SLOT_ROLES, agentOfModel, type RoleName, type SlotAgents } from "./roles/config.js";
 
 export interface AttachmentRef {
   id: string;
@@ -20,6 +21,8 @@ export interface InterventionRecord {
   attachments?: AttachmentRef[];
   routedTo?: "direct" | "codex" | "claude";
   geminiReply?: string;
+  /** Model that wrote geminiReply. Older records omit it. */
+  plannerModel?: string;
   geminiTs?: string;
   consultTs?: string;
   dispatchTs?: string;
@@ -35,7 +38,7 @@ export interface InterventionRecord {
   error?: string;
 }
 
-export type StreamBlock = { ts?: string; worker?: string } & (
+export type StreamBlock = { ts?: string; worker?: string; role?: RoleName } & (
   | {
       id: string;
       type: "brief";
@@ -91,37 +94,42 @@ export type StreamBlock = { ts?: string; worker?: string } & (
   | { id: string; type: "user_message"; text: string; target: InterventionRecord["target"]; attachments?: AttachmentRef[]; ts: string }
 );
 
-export function mergeInterventions(conversation: ParsedConversation, records: InterventionRecord[]): ParsedConversation {
+export function mergeInterventions(conversation: ParsedConversation, records: InterventionRecord[], slots: SlotAgents = CLASSIC_SLOTS): ParsedConversation {
   const blocks = [...conversation.blocks];
   for (const record of records) {
     blocks.push({ type: "user_message", id: record.id, text: record.text, target: record.target, ...(record.attachments?.length ? { attachments: record.attachments } : {}), ts: record.ts });
     const ts = record.resultTs || record.ts;
     if (record.target === "gemini") {
       if (record.geminiReply) {
-        blocks.push({ type: "final_markdown", id: `${record.id}-gemini`, agent: "gemini", model: "gemini-4-neon-high", markdown: record.geminiReply, ts: record.geminiTs || ts });
+        const model = record.plannerModel || "gemini-4-neon-high";
+        blocks.push({ type: "final_markdown", id: `${record.id}-gemini`, agent: agentOfModel(model, slots.gemini), role: "planner", model, markdown: record.geminiReply, ts: record.geminiTs || ts });
       }
       if (record.replyMarkdown) {
-        blocks.push({ type: "final_markdown", id: `${record.id}-reply`, agent: "claude", model: record.model || "claude-opus-5-5-medium", markdown: record.replyMarkdown, ts: record.consultTs || ts });
+        blocks.push({ type: "final_markdown", id: `${record.id}-reply`, agent: agentOfModel(record.model, "claude"), role: "advisor", model: record.model || "claude-opus-5-5-medium", markdown: record.replyMarkdown, ts: record.consultTs || ts });
       }
     } else if (record.target === "claude" && record.replyMarkdown) {
-      blocks.push({ type: "final_markdown", id: `${record.id}-reply`, agent: "claude", model: record.model || "", markdown: record.replyMarkdown, ts: record.consultTs || ts });
+      blocks.push({ type: "final_markdown", id: `${record.id}-reply`, agent: agentOfModel(record.model, "claude"), role: "advisor", model: record.model || "", markdown: record.replyMarkdown, ts: record.consultTs || ts });
     }
     if (record.acceptance) {
       const { text, model, ts } = record.acceptance;
-      if (text) blocks.push({ type: "final_markdown", id: record.id + "-acceptance", agent: "gemini", model, markdown: text, ts });
-      else blocks.push({ type: "guard_notice", id: record.id + "-review-error", agent: "gemini", code: 1,
+      const agent = agentOfModel(model, slots.gemini);
+      if (text) blocks.push({ type: "final_markdown", id: record.id + "-acceptance", agent, role: "planner", model, markdown: text, ts });
+      else blocks.push({ type: "guard_notice", id: record.id + "-review-error", agent, role: "planner", code: 1,
         title: "自动核对未完成", message: "请查看上面的执行报告。", ts });
     }
     if (record.status === "blocked" || record.status === "failed") {
-      const blockedAgent = record.routedTo && record.routedTo !== "direct" ? record.routedTo : record.target === "note" ? conversation.agent : record.target;
-      blocks.push({ type: "guard_notice", id: `${record.id}-notice`, agent: blockedAgent, code: record.status === "blocked" ? 42 : 1,
+      const slot = record.routedTo && record.routedTo !== "direct" ? record.routedTo : record.target === "note" ? null : record.target;
+      blocks.push({ type: "guard_notice", id: `${record.id}-notice`, agent: slot ? slots[slot] : conversation.agent, ...(slot ? { role: SLOT_ROLES[slot] } : {}),
+        code: record.status === "blocked" ? 42 : 1,
         title: record.status === "blocked" ? "额度不足" : "发送失败", message: record.error || "请求未完成", interventionId: record.id, ts });
     } else if (record.status === "running" && record.target !== "note") {
-      const pendingAgent = record.routedTo && record.routedTo !== "direct" ? record.routedTo : record.target;
-      blocks.push({ type: "commentary", id: `${record.id}-pending`, agent: pendingAgent, title: record.queued ? "排队" : record.dispatchTs && pendingAgent === "gemini" ? "Gemini 正在核对结果…" : pendingAgent === "gemini" ? "Gemini 正在调度…" : "等待回复", text: "", live: true, ts });
+      const slot = record.routedTo && record.routedTo !== "direct" ? record.routedTo : record.target;
+      const agent = slots[slot];
+      const title = record.queued ? "排队" : record.dispatchTs && slot === "gemini" ? `${AGENT_NAMES[agent]} 正在核对结果…`
+        : slot === "gemini" ? `${AGENT_NAMES[agent]} 正在调度…` : "等待回复";
+      blocks.push({ type: "commentary", id: `${record.id}-pending`, agent, role: SLOT_ROLES[slot], title, text: "", live: true, ts });
     }
-  }
-  // Stable sort preserves source order when a log batch has a shared timestamp.
+  }  // Stable sort preserves source order when a log batch has a shared timestamp.
   blocks.sort((a, b) => (Date.parse(a.ts || "") || 0) - (Date.parse(b.ts || "") || 0));
   return { ...conversation, blocks };
 }

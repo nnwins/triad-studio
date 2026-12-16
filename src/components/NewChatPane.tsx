@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { t, systemText } from "../i18n";
-import type { AttachmentRef } from "../types";
+import type { AttachmentRef, StudioConfig } from "../types";
+import { slotAgents } from "../roles";
 import { Icon, LoadingLabel } from "../ui";
 import { MultimodalComposer } from "./MultimodalComposer";
 
@@ -13,9 +14,10 @@ interface Props {
   draft: ChatDraft;
   onCancel: () => void;
   onRefresh: () => void;
+  config?: StudioConfig;
 }
 
-export function NewChatPane({ draft, onCancel, onRefresh }: Props) {
+export function NewChatPane({ draft, onCancel, onRefresh, config }: Props) {
   const pane = useRef<HTMLElement>(null);
   const [cwd, setCwd] = useState(draft.cwd);
   const [manual, setManual] = useState(!!draft.cwd);
@@ -86,7 +88,7 @@ export function NewChatPane({ draft, onCancel, onRefresh }: Props) {
           <Icon name="arrowLeft" size="sm" />{t("取消")}
         </button>
       </div>
-      <MultimodalComposer autoFocus pane={pane} busy={sending} disabled={choosing} canStop={false}
+      <MultimodalComposer autoFocus pane={pane} busy={sending} disabled={choosing} canStop={false} planner={slotAgents(config).gemini}
         stopping={false} onStop={() => {}} onSend={send} />
       <div className="sp-directory">
         <label className="sp-directory-field">

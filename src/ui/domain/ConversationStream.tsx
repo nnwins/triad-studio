@@ -1,4 +1,5 @@
-import type { AttachmentRef } from "../../types";
+import type { AttachmentRef, RoleName } from "../../types";
+import { ROLE_LABELS } from "../../roles";
 import { Attachment } from "./Attachment";
 import { t, systemText, locale } from "../../i18n";
 import React, { useEffect, useId, useState } from "react";
@@ -25,7 +26,7 @@ export interface InterventionRecord {
   error?: string;
 }
 
-export type StreamBlock = { ts?: string; worker?: string } & (
+export type StreamBlock = { ts?: string; worker?: string; role?: RoleName } & (
   | {
       id: string;
       type: "brief";
@@ -154,18 +155,23 @@ export function ConversationStream({ blocks, agent = "codex", model, running }: 
     return last?.type === "final_markdown" && !last.live ? last.id : undefined;
   });
   let previous: string | null = null;
+  let previousRole: RoleName | undefined;
   const live = running ?? blocks.some((block) => "live" in block && block.live);
   return <div className="cs-stream">
     {blocks.map((block) => {
       const speaker = block.type === "user_message" ? "user" : block.type === "guard_notice" ? block.agent || (block.code === 42 ? "claude" : agent) : "agent" in block ? block.agent : "codex";
       const author = speaker + "/" + (block.worker || "");
-      const newTurn = previous !== author;
+      // One agent may hold several roles; a role change starts a new turn.
+      const newTurn = previous !== author || (!!block.role && !!previousRole && block.role !== previousRole);
       previous = author;
+      if (newTurn) previousRole = block.role;
+      else previousRole ??= block.role;
       const subtitle = (block.worker && displayLog(block.worker)) || (block.type === "final_markdown" ? block.model : speaker === agent ? model : undefined);
       return <div key={block.id} data-reveal={block.id === historyEnd || undefined} data-incoming={!initialIds.has(block.id) || undefined} className={`cs-block ${newTurn ? "cs-new-turn" : "cs-continuation"} ${speaker === "user" ? "cs-user-turn" : ""}`}>
         {newTurn && speaker !== "user" && <div className="cs-speaker-row">
           <span className="cs-speaker-mark"><AgentLogo agent={speaker} size="lg" /></span>
           <span className="cs-speaker-name">{AGENT_BRAND[speaker].name}</span>
+          {block.role && <span className="cs-role-tag">{t(ROLE_LABELS[block.role])}</span>}
           {subtitle && <span className="cs-speaker-sub" data-tip={subtitle}>{subtitle}</span>}
           {block.ts && <time className="cs-speaker-sub" dateTime={block.ts}>{new Date(block.ts).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}</time>}
         </div>}

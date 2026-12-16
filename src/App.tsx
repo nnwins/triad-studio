@@ -1,4 +1,4 @@
-import { t, useLocale } from "./i18n";
+import { systemText, t, useLocale } from "./i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NewChatPane, type ChatDraft } from "./components/NewChatPane";
 import { ConversationPane } from "./components/ConversationPane";
@@ -244,6 +244,10 @@ export default function App() {
           </div>
         </div>
       </header>
+      {snapshot?.config.rolesWarning && <div className="sp-roles-banner" role="alert">
+        <span>{t("角色配置提示：")}{systemText(snapshot.config.rolesWarning)}</span>
+        <button type="button" className="sp-btn-ghost" onClick={() => setSettingsOpen(true)}>{t("打开设置")}</button>
+      </div>}
 
       {!snapshot ? (loadError
         ? <EmptyState kind="error" title={t("工作台暂时无法连接")} hint={loadError}>
@@ -279,10 +283,10 @@ export default function App() {
           }}
           onLostPointerCapture={() => { drag.current = null; }}
           onPointerCancel={() => { drag.current = null; }} />
-        {draft ? <NewChatPane key={draft.id} draft={draft} onCancel={() => setDraft(null)} onRefresh={() => void fetchSnapshot(false)} />
+        {draft ? <NewChatPane key={draft.id} draft={draft} config={snapshot.config} onCancel={() => setDraft(null)} onRefresh={() => void fetchSnapshot(false)} />
           : <ConversationPane key={selectedEntry?.id ?? selectedRun?.id ?? "empty"} entry={selectedEntry} activeRun={selectedRun}
               refreshKey={snapshot.generatedAt} onChanged={() => void fetchSnapshot(false)}
-              runs={snapshot.activeRuns} selectedWorker={selectedWorker} onSelectWorker={setSelectedWorker}
+              runs={snapshot.activeRuns} config={snapshot.config} selectedWorker={selectedWorker} onSelectWorker={setSelectedWorker}
               onNewChat={() => startChat()} onOpenConsult={() => openOps("claude", selectedEntry?.cwd)} />}
       </main>}
 

@@ -2,10 +2,28 @@
 
 [简体中文](README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
-Talk to Gemini in one local workspace. It can answer directly, ask Claude for design or architecture advice, dispatch coding tasks to Codex, or ask for a review before implementation. In that last flow, Gemini also checks the execution report against your request.
+Talk to a planner in one local workspace. It can answer directly, ask an advisor for design or architecture advice, dispatch coding tasks to an executor, or ask for a review before implementation. In that last flow, the planner also checks the execution report against your request. New installs use Codex as planner, Claude as advisor and Gemini as executor. The classic roles (Gemini plans, Claude advises, Codex executes) are one click away.
 
 ![Triad Studio website showing a simulated portfolio redesign](docs/images/overview.png)
 
+## Roles
+
+The workspace has three roles. The **planner** reads the request, routes it and accepts the result. The **advisor** gives read-only advice. The **executor** edits files and runs checks. In Settings → Roles, pick a preset or choose the CLI (Codex CLI or agy), model, reasoning effort and executor access for each role.
+
+| Preset | Planner | Advisor | Executor |
+| --- | --- | --- | --- |
+| Codex lead (default for new installs) | Codex | Claude (agy) | Gemini (agy) |
+| Classic | Gemini (agy) | Claude (agy) | Codex |
+| Custom | any | any | any |
+
+An existing config file without role settings keeps the classic roles and is not rewritten. If the role settings can't be used, the workspace falls back to Codex lead and shows why at the top and in Settings.
+
+**Current limits**
+
+- An executor running through agy can only edit files. agy refuses terminal commands, so it does not run tests or builds. Refused actions are recorded on the task, the task list marks it "Needs review", and the acceptance sees the record.
+- agy may refuse to write to projects outside `~/Documents/Triad Studio/`. Those tasks are also marked "Needs review".
+- Parsing of agy's stream-json output is based on one real probe and the fake CLIs in the tests. Some tool names may be missing.
+- The Codex lead preset has not had an end-to-end smoke test with real models yet. It is covered by fake CLIs only.
 ## Run on macOS
 
 ### Ask an agent to set up Triad Studio
@@ -42,12 +60,12 @@ npm run build
 npm start
 ```
 
-Open [the workspace](http://127.0.0.1:4325/). Review language, models and permissions in Settings. Start a new chat and choose a trusted folder, or enter a project name to create a directory under `~/Documents/Triad Studio/` when you send your first message. Try asking for a portfolio layout review followed by a working HTML prototype. The UI supports English and three Chinese locales. Some model instructions and responses use Chinese.
+Open [the workspace](http://127.0.0.1:4325/). Review language, roles, models and permissions in Settings. Start a new chat and choose a trusted folder, or enter a project name to create a directory under `~/Documents/Triad Studio/` when you send your first message. Try asking for a portfolio layout review followed by a working HTML prototype. The UI supports English and three Chinese locales. Some model instructions and responses use Chinese.
 
-Stop jobs before stopping the server with Control + C. Use `PORT=4335 npm start` if the default port is busy. Set `AGY_BIN` or `CODEX_BIN` to absolute executable paths if needed. Run `npm run site` for the independent Chinese site and interactive examples at [localhost](http://127.0.0.1:4390/).
+Stop jobs before stopping the server with Control + C. Use `PORT=4335 npm start` if the default port is busy. Set `AGY_BIN` or `CODEX_BIN` to absolute executable paths if needed. Run tests with `npm test` after `npx playwright install chromium`, or use an installed Chrome with `PLAYWRIGHT_CHANNEL=chrome npm test`. Run `npm run site` for the independent Chinese site and interactive examples at [localhost](http://127.0.0.1:4390/).
 
 ## Trust boundaries
 
-The server is for one trusted local user. Never expose it to a network. Codex can write to the workspace by default. Use read-only mode for inspection. Records, logs and attachments live under `~/.triad-studio/`. Context may be sent to providers. Browser dictation may use a remote service. See [security policy](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
+The server is for one trusted local user. Never expose it to a network. The executor can write to the workspace by default. Set the executor to read-only for inspection. Records, logs and attachments live under `~/.triad-studio/`. Context may be sent to providers. Browser dictation may use a remote service. See [security policy](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 Created by [Oliver Chen](https://github.com/JaneEric) and released under the [MIT license](LICENSE). Independent software. No accounts, model weights, service credits or provider endorsement are included.

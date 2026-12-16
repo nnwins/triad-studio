@@ -224,7 +224,7 @@ export const TaskListPane: React.FC<TaskListPaneProps> = ({
                         </div>
                       ) : (
                         items.map((item, index) => {
-                          const agent: Agent = item.channel;
+                          const agent: Agent = item.agent ?? item.channel;
                           const brand = AGENT_BRAND[agent];
                           const selected = item.id === selectedId;
                           const running = item.status === "running";
@@ -249,6 +249,8 @@ export const TaskListPane: React.FC<TaskListPaneProps> = ({
                                     <AgentLogo agent={agent} size="sm" />
                                     <span>{brand.name}</span>
                                   </span>
+                                  {item.needsReview && !attention && !running && <span className="sp-task-review"
+                                    data-tip={t("执行者有操作被拒绝，结果需要人工核对")}>{t("待核对")}</span>}
                                   <span className="s-mono">
                                     {attention
                                       ? t("需介入")

@@ -1,3 +1,23 @@
+export type RoleProvider = "codex" | "agy";
+export type RolePermission = "read-only" | "accept-edits";
+export type RolePreset = "codex-lead" | "classic" | "custom";
+export type RoleName = "planner" | "advisor" | "executor";
+
+export interface RoleConfig {
+  provider: RoleProvider;
+  model: string;
+  effort: string;
+  permission: RolePermission;
+  autoApprove: boolean;
+}
+
+export interface RolesConfig {
+  preset: RolePreset;
+  planner: RoleConfig & { fallback: { enabled: boolean } };
+  advisor: RoleConfig;
+  executor: RoleConfig;
+}
+
 export interface StudioConfig {
   permissions: {
     fullAccess: boolean;
@@ -27,6 +47,9 @@ export interface StudioConfig {
   quotaCacheTtlSeconds: number;
   studioPort: number;
   observatoryUrl: string;
+  roles?: RolesConfig;
+  /** Why stored roles were replaced or adjusted. */
+  rolesWarning?: string;
 }
 
 export interface ModelOption {
@@ -96,6 +119,7 @@ export interface ActiveRun {
   cwd: string;
   startedAt: string;
   source: "codex-job" | "tri-body-active" | "simulation";
+  role?: RoleName;
 }
 
 export interface ProjectSummary {
@@ -123,6 +147,10 @@ export interface LedgerEntry {
   from: "gemini" | "codex" | "claude";
   to: "gemini" | "codex" | "claude";
   channel: "gemini" | "codex" | "claude";
+  /** Agent that actually handled the entry; channel keeps the classic slot. */
+  agent?: "gemini" | "codex" | "claude";
+  role?: RoleName;
+  needsReview?: boolean;
   domain: string;
   kind: string;
   model: string;

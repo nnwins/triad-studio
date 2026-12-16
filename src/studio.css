@@ -413,7 +413,17 @@ h1, h2, h3, legend { text-wrap: balance; }
 .sp-model-card-row + .sp-model-card-row { border-top: 1px solid var(--border); }
 .sp-model-name { display: flex; align-items: center; gap: 7px; font-size: var(--text-md); line-height: var(--leading-md); font-weight: var(--weight-regular); }
 .sp-access-hint { color: var(--text-3); font-size: var(--text-sm); line-height: var(--leading-sm); margin: 0; }
-.sp-settings-footer > span { flex: 1; }
+.sp-roles-section { margin-bottom: 14px; }
+.sp-roles-section .sp-legend-row > span { white-space: nowrap; }
+.sp-roles-section .sp-legend-row .s-select { width: min(60%, 220px); }
+.sp-role-head, .sp-role-controls { grid-template-columns: min(20%, 84px) minmax(0, 1fr) min(22%, 96px) min(24%, 104px); }
+.sp-role-agent { color: var(--text-3); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.sp-role-fixed { display: flex; align-items: center; min-height: var(--control-height); padding-inline: 8px; color: var(--text-3); font-size: var(--text-md); }
+.sp-roles-warning { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; color: var(--danger); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
+.sp-roles-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--danger); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.sp-roles-banner span { overflow-wrap: anywhere; }
+.sp-task-review { color: var(--danger); }
+.cs-role-tag { color: var(--text-3); font-size: var(--text-sm); line-height: var(--leading-sm); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; white-space: nowrap; }.sp-settings-footer > span { flex: 1; }
 :root:lang(zh-TW) { --font-sans: system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif; }
 :root:lang(zh-HK) { --font-sans: system-ui, "PingFang HK", "Microsoft JhengHei", sans-serif; }
 @media (prefers-reduced-motion: no-preference) {

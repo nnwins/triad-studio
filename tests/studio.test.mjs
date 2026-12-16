@@ -417,3 +417,53 @@ scenario("parallel runs select the same conversation and target only the chosen 
   await page.locator(".sp-task-stop").click();
   await stop;
 });
+
+scenario("role presets, warning banner, needs-review marker and role-aware composer", async ({ page, load, snapshot, errors }) => {
+  const legacy = { permissions: { fullAccess: false, geminiTurbo: false, codexAutoApprove: false },
+    gemini: { model: "gemini-4-neon", effort: "high" }, claude: { model: "claude-opus-5-5", effort: "medium" },
+    codex: { model: "gpt-6.3-astra", effort: "xhigh" } };
+  const role = (provider, { model, effort }, permission = "read-only") => ({ provider, model, effort, permission, autoApprove: false });
+  const codexLead = { preset: "codex-lead", planner: { ...role("codex", legacy.codex), fallback: { enabled: false } },
+    advisor: role("agy", legacy.claude), executor: role("agy", legacy.gemini, "accept-edits") };
+  snapshot.config = { ...legacy, roles: codexLead, rolesWarning: "未知的角色预设「x」，已改用 codex-lead 预设。" };
+  snapshot.ledger[1].needsReview = true;
+  const puts = [];
+  await page.route("**/api/config", route => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    puts.push(route.request().postDataJSON());
+    if (puts.length === 1) return route.fulfill({ status: 400, json: { ok: false, error: "executor 的模型无效" } });
+    snapshot.config = { ...legacy, roles: { ...codexLead, preset: "classic" } };
+    return route.fulfill({ json: snapshot.config });
+  });
+  await load();
+  assert.match(await page.locator(".sp-roles-banner").innerText(), /角色配置提示：未知的角色预设/);
+  assert.equal(await page.locator(".sp-task-row[data-entry-id=plan] .sp-task-review").innerText(), "待核对");
+  assert.equal(await page.locator(".sp-task-row[data-entry-id=work] .sp-task-review").count(), 0);
+  // Codex plans in this preset, so the composer addresses Codex.
+  assert.equal(await page.locator(".sp-draft textarea").getAttribute("aria-label"), "告诉 Codex");
+  assert.match(await page.locator(".sp-composer-model").innerText(), /Codex/);
+
+  await button(page, "打开设置").click();
+  const dialog = page.locator("#studio-settings");
+  const preset = dialog.getByRole("combobox", { name: "角色预设" });
+  assert.equal(await preset.innerText(), "Codex 主导");
+  assert.match(await dialog.locator(".sp-roles-warning").innerText(), /未知的角色预设/);
+  assert.equal(await dialog.getByRole("combobox", { name: "执行者 调用方式" }).innerText(), "agy");
+  assert.equal(await dialog.getByRole("combobox", { name: "规划者 调用方式" }).innerText(), "Codex CLI");
+  await dialog.getByText("通过 agy 执行时只能编辑文件").waitFor();
+
+  await button(page, "保存设置").click();
+  await dialog.locator(".sp-inline-error", { hasText: "executor 的模型无效" }).waitFor();
+  assert.equal(puts[0].roles.preset, "codex-lead");
+  assert.deepEqual(puts[0].roles.executor, { provider: "agy", model: "gemini-4-neon", effort: "high", permission: "accept-edits", autoApprove: false });
+  // The rejected save is expected; drop the browser's resource error for it.
+  errors.splice(0, errors.length, ...errors.filter(text => !/400/.test(text)));
+
+  await preset.click();
+  await page.getByRole("option", { name: "经典" }).click();
+  await dialog.getByText("经典模式：Gemini 规划").waitFor();
+  await button(page, "保存设置").click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(puts[1].roles, { preset: "classic" });
+  await page.locator(".sp-roles-banner").waitFor({ state: "detached" });
+});

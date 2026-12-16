@@ -5,7 +5,9 @@ export async function workspace() {
   const server = await createServer({ configFile: false, logLevel: "error", esbuild: { jsx: "automatic" },
     server: { host: "127.0.0.1", port: 0, hmr: false } });
   await server.listen();
-  const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+  // PLAYWRIGHT_CHANNEL (e.g. "chrome") runs against an installed browser instead of Playwright's bundled Chromium.
+  const channel = process.env.PLAYWRIGHT_CHANNEL || undefined;
+  const browser = await chromium.launch({ channel, args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, timezoneId: "Asia/Shanghai",
     permissions: ["clipboard-read", "clipboard-write", "microphone"] });
   const errors = [];

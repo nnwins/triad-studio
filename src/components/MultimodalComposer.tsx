@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefO
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import type { AttachmentRef } from "../types";
-import { Icon, AgentLogo } from "../ui";
+import { Icon, AgentLogo, AGENT_BRAND, type Agent } from "../ui";
 import { Attachment, fileTime } from "../ui/domain/Attachment";
 import { ActionMenu } from "../ui/primitives/ActionMenu";
 import { useAttachments } from "./useAttachments";
@@ -17,9 +17,12 @@ interface Props {
   onStop: () => void;
   canStop: boolean;
   onSend: (text: string, attachments: AttachmentRef[]) => Promise<boolean>;
+  /** Agent that receives messages (the planner). */
+  planner?: Agent;
 }
 
-export function MultimodalComposer({ pane, autoFocus, disabled, busy, stopping, onStop, canStop, onSend }: Props) {
+export function MultimodalComposer({ pane, autoFocus, disabled, busy, stopping, onStop, canStop, onSend, planner = "gemini" }: Props) {
+  const name = AGENT_BRAND[planner].name;
   const [draft, setDraft] = useState("");
   const files = useAttachments();
   const [includeAudio, setIncludeAudio] = useState(false);
@@ -109,7 +112,7 @@ export function MultimodalComposer({ pane, autoFocus, disabled, busy, stopping, 
 
   return <>
     {dragging && pane.current && createPortal(<div role="status" className="sp-drop-zone">{t("松开以添加")}</div>, pane.current)}
-    <form className="sp-intervention-bar" aria-label={t("发送给 Gemini")} aria-busy={busy}
+    <form className="sp-intervention-bar" aria-label={t("发送给 {name}", { name })} aria-busy={busy}
       onSubmit={event => { event.preventDefault(); void send(); }}>
       <input ref={picker} type="file" multiple hidden onChange={e => {
         add(Array.from(e.target.files ?? []));
@@ -122,8 +125,8 @@ export function MultimodalComposer({ pane, autoFocus, disabled, busy, stopping, 
       {files.notice && <p role="status" className="sp-inline-error">{files.notice}</p>}
       <div className="sp-draft">
         <textarea autoFocus={autoFocus} ref={textarea} value={value} readOnly={recording || busy} disabled={disabled} rows={1}
-          data-interim={!!interim} aria-label={t("告诉 Gemini")}
-          placeholder={canStop ? t("随时告诉 Gemini 修正当前任务…") : t("告诉 Gemini…")}
+          data-interim={!!interim} aria-label={t("告诉 {name}", { name })}
+          placeholder={canStop ? t("随时告诉 {name} 修正当前任务…", { name }) : t("告诉 {name}…", { name })}
           onChange={event => setDraft(event.target.value)}
           onScroll={event => { if (overlay.current) overlay.current.scrollTop = event.currentTarget.scrollTop; }}
           onKeyDown={event => {
@@ -147,7 +150,7 @@ export function MultimodalComposer({ pane, autoFocus, disabled, busy, stopping, 
             { icon: "image", label: t("图片"), run: () => choose("image/*") },
             { icon: "audio", label: t("音频"), run: () => choose("audio/*") },
             { icon: "mic", label: t("附带原音频"), checked: includeAudio, run: () => setIncludeAudio(!includeAudio) }]} />
-          <span className="sp-composer-model"><AgentLogo agent="gemini" size="sm" />Gemini</span>
+          <span className="sp-composer-model"><AgentLogo agent={planner} size="sm" />{name}</span>
         </>}
         {recording && <button type="button" className="sp-icon-btn sp-voice-cancel" onClick={voice.cancel}
           aria-label={t("取消录音")} data-tip={t("取消录音") + " · Esc"}><Icon name="close" /></button>}

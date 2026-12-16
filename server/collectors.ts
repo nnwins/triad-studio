@@ -12,7 +12,7 @@ import { codexVersion, dispatchCodexJob, extractCodexSessionId, listCodexModels,
 import { CLAUDE_ADVISOR_SCRIPT, CODEX_DISPATCH_SCRIPT, HOME, RUNTIME_DIR } from "./providers/paths.js";
 import { cancelJob, isPidAlive, interruptProcessTree, jobDir, jobLogPath, JOBS_DIR, listJobs, resumeGenerations, type JobMeta } from "./jobs/store.js";
 import { parseJobConversation } from "./jobs/parse.js";
-import { classicRoles, classicToLegacy, codexLeadRoles, resolveRoles, type RolesConfig } from "./roles/config.js";
+import { agentOfModel, classicRoles, classicToLegacy, codexLeadRoles, resolveRoles, slotAgents, type RolesConfig, type SlotAgents } from "./roles/config.js";
 import { plan, type PlannerDecision } from "./roles/planner.js";
 
 const execFileAsync = promisify(execFile);
@@ -380,7 +380,7 @@ function enrichEntryProject(entry: Omit<LedgerEntry, "needsHuman" | "projectId" 
     needsHuman: entry.status === "blocked" || entry.status === "failed"
   };
 }
-function readCodexJobs(): { active: ActiveRun[]; entries: LedgerEntry[] } {
+function readCodexJobs(slots: SlotAgents): { active: ActiveRun[]; entries: LedgerEntry[] } {
   const active: ActiveRun[] = [];
   const entries: LedgerEntry[] = [];
   for (const { dirName, metaPath, meta } of listJobs()) {
@@ -407,19 +407,23 @@ function readCodexJobs(): { active: ActiveRun[]; entries: LedgerEntry[] } {
           : null;
 
       const summary = meta.summary?.trim() || `${meta.kind ?? "task"} (${path.basename(meta.cwd || "") || "workspace"})`;
+      // Jobs keep the executor channel; the agent shown is whoever actually ran it.
+      const agent = meta.provider === "agy" ? agentOfModel(meta.model, "gemini") : "codex";
+      const needsReview = meta.phase === "needs review" || (Array.isArray(meta.deniedActions) && meta.deniedActions.length > 0);
 
       if (status === "running") {
         active.push({
           id, studioTurnId: meta.studioTurnId,
-          agent: "codex",
-          from: "gemini",
-          to: "codex",
+          agent,
+          from: slots.gemini,
+          to: agent,
           domain: "coding",
           model: meta.model || "codex-pro",
           summary,
           cwd: meta.cwd || "",
           startedAt,
-          source: "codex-job"
+          source: "codex-job",
+          role: "executor"
         });
       }
 
@@ -427,9 +431,11 @@ function readCodexJobs(): { active: ActiveRun[]; entries: LedgerEntry[] } {
         enrichEntryProject({
           id, studioTurnId: meta.studioTurnId,
           timestamp: startedAt,
-          from: "gemini",
-          to: "codex",
+          from: slots.gemini,
+          to: agent,
           channel: "codex",
+          agent, role: "executor",
+          ...(needsReview ? { needsReview } : {}),
           domain: meta.kind === "review" || meta.kind === "adversarial-review" ? "review" : "coding",
           kind: meta.kind || "task",
           model: meta.model || "codex-pro",
@@ -682,7 +688,8 @@ export function scheduleAutoTitle(id: string, sourceText: string, force = false)
 }
 
 function threadIndex(options: { simActiveRuns?: ActiveRun[]; simLedger?: LedgerEntry[] } = {}) {
-  const codexData = readCodexJobs();
+  const slots = slotAgents(readConfig().roles);
+  const codexData = readCodexJobs(slots);
   const triActive = readTriBodyActive();
   const triEvents = readTriBodyEvents();
 
@@ -708,7 +715,8 @@ function threadIndex(options: { simActiveRuns?: ActiveRun[]; simLedger?: LedgerE
     const { id, cwd, timestamp, summary, model, status } = chat;
     merged.set(id, enrichEntryProject({
       id, timestamp, summary, cwd, status, model, kind: "chat", domain: "general",
-      from: "gemini", to: "gemini", channel: "gemini", detailSource: { type: "event", id },
+      from: "gemini", to: "gemini", channel: "gemini", agent: agentOfModel(model, slots.gemini), role: "planner",
+      detailSource: { type: "event", id },
       durationMs: status === "running" ? null : Math.max(0, Date.parse(chat.updated) - Date.parse(timestamp)),
       quotaRemaining: null, guardNote: null
     }));
@@ -735,7 +743,7 @@ function threadIndex(options: { simActiveRuns?: ActiveRun[]; simLedger?: LedgerE
       const report = parseClaudeConsultConversation(path.join(CONSULTS_DIR, id + ".md"), id);
       return report.blocks.some(b => b.type === "final_markdown" && b.markdown === reply.trim());
     } catch { return false; }
-  });
+  }, slots);
   return { ...grouped, merged };
 }
 
@@ -975,7 +983,7 @@ export function readConversation(type: string, id: string, remember = false): Pa
   result.status = entry.status;
   const multiple = members.filter(m => m.channel === "codex").length > 1;
   if (multiple && entry.channel === "codex") {
-    result.blocks = result.blocks.map(b => b.type === "user_message" || ("agent" in b && b.agent !== "codex") ?
+    result.blocks = result.blocks.map(b => b.type === "user_message" || ("agent" in b && b.agent !== "codex" && b.role !== "executor") ?
       b : { ...b, worker: entry.summary });
   }
   for (const child of members) {
@@ -998,7 +1006,7 @@ export function readConversation(type: string, id: string, remember = false): Pa
       result.blocks.push({ ...block, id: child.id + "/" + block.id, ts, worker });
     }
     if (child.channel === "codex" && (child.status === "failed" || child.status === "cancelled")) {
-      result.blocks.push({ id: child.id + "/status", type: "guard_notice", agent: "codex", code: 1,
+      result.blocks.push({ id: child.id + "/status", type: "guard_notice", agent: child.agent ?? "codex", role: "executor", code: 1,
         title: child.status === "failed" ? "任务失败" : "已取消", message: child.summary,
         ts: new Date(Math.max(Date.parse(start), Date.parse(child.timestamp) + (child.durationMs ?? 0))).toISOString() });
     }
@@ -1014,11 +1022,12 @@ function readSingleConversation(type: string, id: string, remember: boolean): Pa
   if (!safeId(id)) throw new Error("无效记录标识");
   let parsed: ParsedConversation;
   const chat = type === "event" ? readChat(id) : null;
+  const slots = slotAgents(readConfig().roles);
   if (chat) return mergeInterventions({
     ok: true, title: readSavedTitles()[id] || chat.summary, status: chat.status,
-    agent: "gemini", model: chat.model, blocks: [], rawText: "",
+    agent: agentOfModel(chat.model, slots.gemini), model: chat.model, blocks: [], rawText: "",
     summaryCounts: { commands: 0, filesChanged: 0, commentaryTurns: 0 }
-  }, readInterventions(id));
+  }, readInterventions(id), slots);
   if (id.startsWith("demo-")) parsed = buildDemoConversation(id);
   else if (type === "codex-job") parsed = parseJobConversation(id);
   else parsed = parseClaudeConsultConversation(path.join(CONSULTS_DIR, `${id}.md`), id);
@@ -1063,12 +1072,16 @@ function readSingleConversation(type: string, id: string, remember: boolean): Pa
       fs.renameSync(tmp, timelinePath);
     }
   }
+  if (type === "codex-job") {
+    const executor = parsed.agent;
+    parsed.blocks = parsed.blocks.map(b => "agent" in b && b.agent === executor && !b.role ? { ...b, role: "executor" as const } : b);
+  }
   if (type === "codex-job" && records.length) {
     // Resumed CLI logs echo internal instructions. Keep only the initial brief.
     const first = parsed.blocks.find(b => b.type === "brief");
     parsed.blocks = parsed.blocks.filter(b => b.type !== "brief" || b === first);
   }
-  return mergeInterventions(parsed, records);
+  return mergeInterventions(parsed, records, slots);
 }
 
 export async function cancelCodexTask(id: string): Promise<{ ok: boolean; error?: string }> {

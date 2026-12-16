@@ -40,6 +40,20 @@ export const DEFAULT_CONFIG = {
   observatoryUrl: "http://127.0.0.1:4320"
 };
 
+// Mirrors codexLeadRoles() in server/roles/config.ts: new installations start
+// with Codex planning, Claude advising and Gemini executing, both through agy.
+function codexLeadRoles(config) {
+  return {
+    preset: "codex-lead",
+    planner: { provider: "codex", model: config.codex.model, effort: config.codex.effort,
+      permission: "read-only", autoApprove: false, fallback: { enabled: false } },
+    advisor: { provider: "agy", model: config.claude.model, effort: config.claude.effort,
+      permission: "read-only", autoApprove: false },
+    executor: { provider: "agy", model: config.gemini.model, effort: config.gemini.effort,
+      permission: "accept-edits", autoApprove: false }
+  };
+}
+
 export function ensureTriBodyDirs() {
   fs.mkdirSync(TRI_BODY_DIR, { recursive: true, mode: 0o700 });
   fs.mkdirSync(CONSULTS_DIR, { recursive: true });
@@ -56,8 +70,9 @@ export function atomicWriteJson(filePath, data) {
 export function readConfig() {
   ensureTriBodyDirs();
   if (!fs.existsSync(CONFIG_PATH)) {
-    atomicWriteJson(CONFIG_PATH, DEFAULT_CONFIG);
-    return structuredClone(DEFAULT_CONFIG);
+    const fresh = { ...structuredClone(DEFAULT_CONFIG), roles: codexLeadRoles(DEFAULT_CONFIG) };
+    atomicWriteJson(CONFIG_PATH, fresh);
+    return fresh;
   }
   try {
     const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));

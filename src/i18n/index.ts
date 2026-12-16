@@ -48,6 +48,7 @@ export function t(key: Message, params: Record<string, string | number> = {}): s
 export function systemText(value: string): string {
   if (Object.hasOwn(messages, value)) return t(value as Message);
   if (value.startsWith('目录不存在：')) return t('目录不存在') + ' · ' + value.slice(6);
-  if (value === 'Gemini 正在调度…') return t('Gemini 正在调度') + '…';
+  const status = /^(Gemini|Claude|Codex) (正在调度|正在核对结果)…$/.exec(value);
+  if (status) return status[2] === '正在调度' ? t('{name} 正在调度', { name: status[1] }) + '…' : t('{name} 正在核对结果…', { name: status[1] });
   return value;
 }

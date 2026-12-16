@@ -1,7 +1,8 @@
 import { t, systemText } from "../i18n";
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ActiveRun, AttachmentRef, LedgerEntry } from "../types";
-import { ConversationLoading, EmptyState, ConversationStream, Icon, type Agent, type StreamBlock } from "../ui";
+import type { ActiveRun, AttachmentRef, LedgerEntry, StudioConfig } from "../types";
+import { slotAgents } from "../roles";
+import { AGENT_BRAND, ConversationLoading, EmptyState, ConversationStream, Icon, type Agent, type StreamBlock } from "../ui";
 import { TaskHeader } from "./TaskHeader";
 import { MultimodalComposer } from "./MultimodalComposer";
 
@@ -37,9 +38,11 @@ interface ConversationPaneProps {
   onSelectWorker: (id: string) => void;
   onNewChat: () => void;
   onOpenConsult: () => void;
+  config?: StudioConfig;
 }
 
-export const ConversationPane: React.FC<ConversationPaneProps> = ({ entry, activeRun, refreshKey, onChanged, runs, selectedWorker, onSelectWorker, onNewChat, onOpenConsult }) => {
+export const ConversationPane: React.FC<ConversationPaneProps> = ({ entry, activeRun, refreshKey, onChanged, runs, selectedWorker, onSelectWorker, onNewChat, onOpenConsult, config }) => {
+  const slots = slotAgents(config);
   const [data, setData] = useState<ParsedStreamResponse | null>(null);
   const [loadError, setLoadError] = useState("");
   const [pinnedBottom, setPinnedBottom] = useState(true);
@@ -201,7 +204,7 @@ export const ConversationPane: React.FC<ConversationPaneProps> = ({ entry, activ
     </EmptyState>
   </section>;
 
-  const agent: Agent = "channel" in task ? task.channel : task.agent;
+  const agent: Agent = "channel" in task ? task.agent ?? task.channel : task.agent;
   const renderedBlocks: StreamBlock[] = data ? (() => {
     if (!pendingMessage) return data.blocks;
     const alreadySynced = data.blocks.some(
@@ -211,7 +214,7 @@ export const ConversationPane: React.FC<ConversationPaneProps> = ({ entry, activ
     return [
       ...data.blocks,
       pendingMessage,
-      { id: `${pendingMessage.id}-routing`, type: "commentary", agent: "gemini", title: t("Gemini 正在调度"), text: "", live: true, ts: pendingMessage.ts }
+      { id: `${pendingMessage.id}-routing`, type: "commentary", agent: slots.gemini, role: "planner", title: t("{name} 正在调度", { name: AGENT_BRAND[slots.gemini].name }), text: "", live: true, ts: pendingMessage.ts }
     ];
   })() : [];
 
@@ -237,11 +240,11 @@ export const ConversationPane: React.FC<ConversationPaneProps> = ({ entry, activ
         {workers.map((id, i) => {
           const label = runs.find(run => run.id === id)?.summary || id;
           return <button type="button" key={id} className="sp-filter-pill" aria-pressed={id === workerId}
-            data-tip={label} onClick={() => onSelectWorker(id)}>Codex {i + 1} · {label}</button>;
+            data-tip={label} onClick={() => onSelectWorker(id)}>{AGENT_BRAND[runs.find(run => run.id === id)?.agent ?? slots.codex].name} {i + 1} · {label}</button>;
         })}
       </div>}
       <MultimodalComposer pane={pane} disabled={activeOnly && !data} busy={busy} canStop={canStop}
-        stopping={stopping} onStop={cancelTask} onSend={send} />
+        stopping={stopping} onStop={cancelTask} onSend={send} planner={slots.gemini} />
     </div>
   </section>;
 };

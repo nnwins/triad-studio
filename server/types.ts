@@ -1,4 +1,4 @@
-import type { RolesConfig } from "./roles/config.js";
+import type { RoleName, RolesConfig } from "./roles/config.js";
 
 export interface StudioConfig {
   permissions: {
@@ -102,6 +102,7 @@ export interface ActiveRun {
   cwd: string;
   startedAt: string;
   source: "codex-job" | "tri-body-active" | "simulation";
+  role?: RoleName;
 }
 
 export interface ProjectSummary {
@@ -129,6 +130,11 @@ export interface LedgerEntry {
   from: "gemini" | "codex" | "claude";
   to: "gemini" | "codex" | "claude";
   channel: "gemini" | "codex" | "claude";
+  /** Agent that actually handled the entry, when it differs by role setup. */
+  agent?: "gemini" | "codex" | "claude";
+  role?: RoleName;
+  /** The executor finished but some actions were refused; the result needs a manual check. */
+  needsReview?: boolean;
   domain: string;
   kind: string;
   model: string;

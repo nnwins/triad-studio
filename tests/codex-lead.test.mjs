@@ -15,6 +15,7 @@ test("codex-lead: fresh install, agy executor, resume, denials, advisor, custom 
   const execCalls = () => agyAllCalls().filter(c => c.argv.includes("--output-format"));
   const jobFile = (id, name) => readFileSync(join(data, "jobs", id, name), "utf8");
   const stream = async chat => (await api("stream/event/" + s.chatId(chat)))[1].blocks;
+  const entry = async chat => (await api("snapshot"))[1].ledger.find(e => e.id === s.chatId(chat));
   const execArgs = (prompt, extra = []) => ["--model", "gemini-4-neon-high", "--effort", "high", "--mode", "accept-edits",
     "--output-format", "stream-json", ...extra, "-p", prompt];
   const NO_COMMANDS = "\n\n# 执行环境限制\n你在无人值守模式下运行：可以读取和修改当前项目内的文件，但终端命令会被自动拒绝。";
@@ -56,7 +57,14 @@ test("codex-lead: fresh install, agy executor, resume, denials, advisor, custom 
     // Codex only planned: every Codex call was a schema-checked planner call.
     assert.ok(codexCalls().every(c => c.schema));
     const blocks = await stream("exec");
-    assert.ok(blocks.some(b => b.type === "final_markdown" && b.agent === "gemini" && b.markdown === "AGY-EXEC-OK"));
+    assert.ok(blocks.some(b => b.type === "final_markdown" && b.agent === "gemini" && b.role === "executor" && b.markdown === "AGY-EXEC-OK"));
+    // Labels follow the roles: Codex answers as planner, Gemini works as executor.
+    const replies = blocks.filter(b => b.type === "final_markdown" && b.id.endsWith("-gemini"));
+    assert.ok(replies.length);
+    for (const b of replies) assert.deepEqual([b.agent, b.role, b.model], ["codex", "planner", "gpt-6.3-astra"]);
+    const row = await entry("exec");
+    assert.deepEqual([row.channel, row.agent, row.role, row.needsReview], ["gemini", "codex", "planner", undefined]);
+    assert.deepEqual([...row.participants].sort(), ["codex", "gemini"]);
     assert.ok(blocks.some(b => b.type === "diff_group" && b.files[0].path === project("exec") + "/note.txt"));
   });
 
@@ -95,6 +103,10 @@ test("codex-lead: fresh install, agy executor, resume, denials, advisor, custom 
     const blocks = await stream("deny");
     assert.ok(blocks.some(b => b.type === "guard_notice" && b.title === "需要人工核对" && b.message.includes("Bash")));
     assert.ok(blocks.some(b => b.type === "command" && b.command === "npm test" && b.exitCode === 1));
+    const accepted = blocks.find(b => b.id.endsWith("-acceptance"));
+    assert.deepEqual([accepted.agent, accepted.role, accepted.model], ["codex", "planner", "gpt-6.3-astra"]);
+    assert.equal((await entry("deny")).needsReview, true);
+    assert.equal((await entry("exec")).needsReview, undefined);
   });
 
   await t.test("failure: an agy error exit marks the job failed", async () => {

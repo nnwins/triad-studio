@@ -177,3 +177,33 @@ export function classicToLegacy(roles: RolesConfig): {
       codexReadOnly: readOnly }
   };
 }
+
+export type AgentId = "gemini" | "claude" | "codex";
+export const AGENT_NAMES: Record<AgentId, string> = { gemini: "Gemini", claude: "Claude", codex: "Codex" };
+
+/** The agent whose brand a model belongs to; unknown models fall back. */
+export function agentOfModel(model: string | undefined, fallback: AgentId): AgentId {
+  if (!model) return fallback;
+  if (model.startsWith("claude-")) return "claude";
+  if (model.startsWith("gemini-")) return "gemini";
+  if (/^(gpt-|codex|o\d)/.test(model)) return "codex";
+  return fallback;
+}
+
+/** The agent that actually runs a role. */
+export function roleAgent(role: Pick<RoleConfig, "provider" | "model">): AgentId {
+  return role.provider === "codex" ? "codex" : agentOfModel(role.model, "gemini");
+}
+
+/**
+ * Records, routes and channels still use the classic slot names: gemini is
+ * the planner, claude the advisor and codex the executor. Maps each slot to
+ * the agent the roles assign to it.
+ */
+export type SlotAgents = Record<AgentId, AgentId>;
+export const CLASSIC_SLOTS: SlotAgents = { gemini: "gemini", claude: "claude", codex: "codex" };
+export function slotAgents(roles: RolesConfig | undefined): SlotAgents {
+  if (!roles) return CLASSIC_SLOTS;
+  return { gemini: roleAgent(roles.planner), claude: roleAgent(roles.advisor), codex: roleAgent(roles.executor) };
+}
+export const SLOT_ROLES: Record<AgentId, RoleName> = { gemini: "planner", claude: "advisor", codex: "executor" };

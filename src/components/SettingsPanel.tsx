@@ -1,6 +1,7 @@
-import { languages, locale, setLocale, t, type Message } from "../i18n";
+import { languages, locale, setLocale, systemText, t, type Message } from "../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
-import type { ModelOption, ModelsCatalog, StudioConfig } from "../types";
+import type { ModelOption, ModelsCatalog, RoleConfig, RoleName, RolePreset, RoleProvider, RolesConfig, StudioConfig } from "../types";
+import { ROLE_LABELS, ROLE_NAMES, classicRoles, codexLeadRoles, roleAgent } from "../roles";
 import { AGENT_BRAND, AgentLogo, LoadingLabel, Icon, Select, type Wallpaper, type Agent } from "../ui";
 
 interface SettingsPanelProps {
@@ -58,6 +59,82 @@ function accessFrom({ permissions: p }: StudioConfig) {
   };
 }
 
+const presetChoices: ReadonlyArray<readonly [RolePreset, Message]> = [
+  ["codex-lead", "Codex 主导"], ["classic", "经典"], ["custom", "自定义"]
+];
+const providerChoices: ReadonlyArray<readonly [RoleProvider, string]> = [["codex", "Codex CLI"], ["agy", "agy"]];
+const executorAccess: ReadonlyArray<readonly [string, Message]> = [
+  ["read-only", "只读"], ["accept-edits", "可编辑文件"], ["auto", "可编辑，自动批准"]
+];
+
+function executorMode(role: RoleConfig) {
+  return role.permission === "read-only" ? "read-only" : role.autoApprove ? "auto" : "accept-edits";
+}
+
+interface RolesSectionProps {
+  roles: RolesConfig;
+  warning?: string;
+  catalog: (agent: Agent) => ModelOption[];
+  onChange: (next: RolesConfig) => void;
+  onPreset: (preset: RolePreset) => void;
+}
+
+function RolesSection({ roles, warning, catalog, onChange, onPreset }: RolesSectionProps) {
+  const classic = roles.preset === "classic";
+  const modelsFor = (provider: RoleProvider) => provider === "codex" ? catalog("codex") : [...catalog("gemini"), ...catalog("claude")];
+  // Editing a preset's roles turns it into a custom setup.
+  const update = (name: RoleName, patch: Partial<RoleConfig>) =>
+    onChange({ ...roles, preset: "custom", [name]: { ...roles[name], ...patch } });
+  return <fieldset className="sp-model-section sp-roles-section">
+    <legend className="s-sr-only">{t("角色分工")}</legend>
+    <div className="sp-legend-row">
+      <span aria-hidden="true">{t("角色分工")}</span>
+      <Select label={t("角色预设")} value={roles.preset}
+        options={presetChoices.map(([value, key]) => ({ value, label: t(key) }))} onChange={next => onPreset(next as RolePreset)} />
+    </div>
+    {warning && <p role="alert" className="sp-roles-warning">{t("角色配置提示：")}{systemText(warning)}</p>}
+    {classic ? <p className="sp-access-hint">{t("经典模式：Gemini 规划，Claude 提供建议，Codex 执行。模型和权限在下方按模型设置。")}</p>
+      : <div className="sp-model-config">
+        <div className="sp-model-head sp-role-head" aria-hidden="true">
+          <span>{t("调用方式")}</span><span>{t("模型")}</span><span>{t("思考程度")}</span><span>{t("访问权限")}</span>
+        </div>
+        {ROLE_NAMES.map(name => {
+          const role = roles[name];
+          const models = modelsFor(role.provider);
+          const efforts = models.find(item => item.value === role.model)?.efforts ?? FALLBACK_CATALOG[roleAgent(role)][0].efforts;
+          const title = t(ROLE_LABELS[name]);
+          const label = (key: Message) => title + " " + t(key);
+          return <div className="sp-model-card-row" key={name} role="group" aria-label={title}>
+            <div className="sp-model-name"><AgentLogo agent={roleAgent(role)} size="sm" />{title}
+              <span className="sp-role-agent">{AGENT_BRAND[roleAgent(role)].name}</span></div>
+            <div className="sp-model-controls sp-role-controls">
+              <Select label={label("调用方式")} value={role.provider}
+                options={providerChoices.map(([value, text]) => ({ value, label: text }))} onChange={next => {
+                  const provider = next as RoleProvider;
+                  if (provider === role.provider) return;
+                  const first = modelsFor(provider)[0];
+                  update(name, { provider, model: first.value, effort: first.efforts.includes(role.effort) ? role.effort : first.efforts.at(-1)! });
+                }} />
+              <Select label={label("模型")} value={role.model} options={models} onChange={model => {
+                const levels = models.find(item => item.value === model)?.efforts;
+                update(name, { model, effort: levels?.length && !levels.includes(role.effort) ? levels.at(-1)! : role.effort });
+              }} />
+              <Select label={label("思考程度")} value={role.effort}
+                options={efforts.map(level => ({ label: effortNames[level] ? t(effortNames[level]) : level, value: level }))}
+                onChange={effort => update(name, { effort })} />
+              {name === "executor"
+                ? <Select label={label("访问权限")} value={executorMode(role)}
+                    options={executorAccess.map(([value, key]) => ({ value, label: t(key) }))}
+                    onChange={mode => update(name, { permission: mode === "read-only" ? "read-only" : "accept-edits", autoApprove: mode === "auto" })} />
+                : <span className="sp-role-fixed">{t("只读")}</span>}
+            </div>
+            {name === "executor" && role.provider === "agy" &&
+              <p className="sp-access-hint">{t("通过 agy 执行时只能编辑文件，不能运行终端命令；被拒绝的操作会标记为待核对。")}</p>}
+          </div>;
+        })}
+      </div>}
+  </fieldset>;
+}
 type ConfigFormProps = Pick<SettingsPanelProps, "onConfigSaved" | "onNotify"> & {
   config: StudioConfig;
   close: () => void;
@@ -69,8 +146,17 @@ function ConfigForm({ config, onConfigSaved, onNotify, close, children }: Config
   const [catalog, setCatalog] = useState<ModelsCatalog | null>(null);
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [access, setAccess] = useState(() => accessFrom(config));
+  const [roles, setRoles] = useState<RolesConfig>(() => config.roles ?? classicRoles(config));
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<Message | "">("");
+  const [error, setError] = useState("");
+  const catalogFor = (agent: Agent) => catalog?.[agent]?.length ? catalog[agent] : FALLBACK_CATALOG[agent];
+
+  function choosePreset(preset: RolePreset) {
+    const fallback = roles.planner.fallback.enabled;
+    if (preset === "codex-lead") setRoles(codexLeadRoles(draft, fallback));
+    else if (preset === "classic") setRoles(classicRoles(draft, fallback));
+    else setRoles({ ...roles, preset });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -105,6 +191,14 @@ function ConfigForm({ config, onConfigSaved, onNotify, close, children }: Config
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
+    const savedPreset = config.roles?.preset ?? "classic";
+    // Classic roles follow the per-agent fields, so only send roles for other presets or a switch to classic.
+    const rolesBody = roles.preset !== "classic"
+      ? { roles: { preset: roles.preset, planner: { provider: roles.planner.provider, model: roles.planner.model, effort: roles.planner.effort },
+          advisor: { provider: roles.advisor.provider, model: roles.advisor.model, effort: roles.advisor.effort },
+          executor: { provider: roles.executor.provider, model: roles.executor.model, effort: roles.executor.effort,
+            permission: roles.executor.permission, autoApprove: roles.executor.autoApprove } } }
+      : savedPreset !== "classic" || config.rolesWarning ? { roles: { preset: "classic" } } : {};
     const permissions = {
       fullAccess: Object.values(access).every(mode => mode === "auto"),
       geminiTurbo: access.gemini === "auto",
@@ -117,8 +211,13 @@ function ConfigForm({ config, onConfigSaved, onNotify, close, children }: Config
     try {
       const response = await fetch("/api/config", {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ permissions, gemini: draft.gemini, codex: draft.codex,
-            claude: { model: draft.claude.model, effort: draft.claude.effort } })
+            claude: { model: draft.claude.model, effort: draft.claude.effort }, ...rolesBody })
       });
+      if (response.status === 400) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        setError(body?.error || "保存配置失败，请重试");
+        return;
+      }
       if (!response.ok) throw new Error("保存配置失败，请重试");
       const next: StudioConfig = await response.json();
       onConfigSaved(next);
@@ -132,6 +231,9 @@ function ConfigForm({ config, onConfigSaved, onNotify, close, children }: Config
   return <form noValidate onSubmit={save} onChange={() => { if (error) setError(""); }} className="sp-settings-form">
     <div className="sp-settings-scroll">
       {children}
+      <div className="sp-roles-wrap" inert={saving}>
+        <RolesSection roles={roles} warning={config.rolesWarning} catalog={catalogFor} onChange={setRoles} onPreset={choosePreset} />
+      </div>
       <fieldset disabled={saving} className="sp-model-section">
         <legend className="s-sr-only">{t("模型与权限")}</legend>
         <div className="sp-legend-row">
@@ -141,12 +243,13 @@ function ConfigForm({ config, onConfigSaved, onNotify, close, children }: Config
             <Icon name="refresh" size="sm" />{refreshingModels ? t("刷新中…") : t("刷新模型")}
           </button>
         </div>
+        {roles.preset !== "classic" && <p className="sp-access-hint">{t("按模型的设置用于经典模式和备用规划。")}</p>}
         <div className="sp-model-config">
           <div className="sp-model-head" aria-hidden="true">
             <span>{t("模型")}</span><span>{t("思考程度")}</span><span>{t("访问权限")}</span>
           </div>
           {(["gemini", "claude", "codex"] as const).map(agent => {
-            const models = catalog?.[agent]?.length ? catalog[agent] : FALLBACK_CATALOG[agent];
+            const models = catalogFor(agent);
             const { model, effort } = draft[agent];
             const efforts = models.find(item => item.value === model)?.efforts ?? FALLBACK_CATALOG[agent][0].efforts;
             const name = AGENT_BRAND[agent].name;
@@ -175,7 +278,7 @@ function ConfigForm({ config, onConfigSaved, onNotify, close, children }: Config
       </fieldset>
     </div>
     <footer className="sp-settings-footer">
-      {error ? <span role="alert" className="sp-inline-error">{t(error)}</span> : <span />}
+      {error ? <span role="alert" className="sp-inline-error">{systemText(error)}</span> : <span />}
       <button type="button" className="sp-btn-ghost" onClick={close} disabled={saving}>{t("取消")}</button>
       <button type="submit" className="sp-btn-ink" disabled={saving}>{saving ? <LoadingLabel>{t("保存中")}</LoadingLabel> : t("保存设置")}</button>
     </footer>

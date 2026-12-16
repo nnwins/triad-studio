@@ -70,8 +70,9 @@ async function runTurn(input: Input, save: (patch: Partial<InterventionRecord>) 
   }
   const route = decision?.route ?? target;
   const reply = decision?.reply;
+  const plannerModel = decision?.model;
   if (route === "direct") {
-    save({ status: "completed", routedTo: "direct", geminiReply: reply });
+    save({ status: "completed", routedTo: "direct", geminiReply: reply, plannerModel });
     return { ok: true, routedTo: route, reply };
   }
 
@@ -79,7 +80,7 @@ async function runTurn(input: Input, save: (patch: Partial<InterventionRecord>) 
   const reviewFirst = route === "review_then_code";
   let review = "";
   if (route === "claude" || reviewFirst) {
-    save({ routedTo: "claude", geminiReply: reply, geminiTs: new Date().toISOString() });
+    save({ routedTo: "claude", geminiReply: reply, plannerModel, geminiTs: new Date().toISOString() });
     const question = decision?.claudePrompt || prompt;
     const result = await consultAdvisor({ cwd, turnId, reason: decision?.claudeReason || (decision ? "aesthetic" : "explicit"),
       summary: text.slice(0, 120), prompt: withAttachments(reviewFirst
@@ -110,7 +111,7 @@ async function runTurn(input: Input, save: (patch: Partial<InterventionRecord>) 
     const result = launched ? { ok: true, jobId: launched.id, error: undefined } : jobId
       ? await resumeExecutor({ jobId, cwd, turnId, prompt: codexPrompt, summary: executorSummary, onFinished: changed })
       : await dispatchExecutor({ cwd, turnId, summary: executorSummary, prompt: codexPrompt, write: true });
-    save({ routedTo: "codex", geminiReply: reply, dispatchTs: reviewFirst ? new Date().toISOString() : undefined,
+    save({ routedTo: "codex", geminiReply: reply, plannerModel, dispatchTs: reviewFirst ? new Date().toISOString() : undefined,
       linkedJobId: result.jobId === taskId ? undefined : result.jobId ?? undefined,
       status: result.ok ? "completed" : "failed", error: result.error });
     if (reviewFirst && result.ok && result.jobId) watchDelivery(taskId, result.jobId, record, changed);
