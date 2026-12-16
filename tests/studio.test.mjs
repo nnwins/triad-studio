@@ -467,3 +467,17 @@ scenario("role presets, warning banner, needs-review marker and role-aware compo
   assert.deepEqual(puts[1].roles, { preset: "classic" });
   await page.locator(".sp-roles-banner").waitFor({ state: "detached" });
 });
+
+scenario("diff without line counts shows modified instead of +0 −0", async ({ page, blocks, load }) => {
+  blocks.splice(blocks.findIndex(b => b.type === "diff_group") + 1, 0,
+    { type: "diff_group", id: "agy-diff", files: [{ path: "todo.html", added: 0, removed: 0, hunks: "" }] });
+  await load();
+  const labels = await page.locator(".cs-disclosure-label").allInnerTexts();
+  assert.ok(labels.includes("修改 1 个文件 +1 −0"), labels.join(" | "));
+  assert.ok(labels.includes("修改 1 个文件"), labels.join(" | "));
+  const agyGroup = page.locator(".cs-disclosure").filter({ has: page.getByText("todo.html") });
+  await agyGroup.locator(".cs-disclosure-row").click();
+  assert.equal(await agyGroup.locator(".cs-diff-file-name span").innerText(), "已修改");
+  assert.equal(await agyGroup.locator(".cs-diff-output").count(), 0);
+  assert.doesNotMatch(await page.locator(".cs-stream").innerText(), /\+0 −0/);
+});

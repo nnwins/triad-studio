@@ -87,6 +87,9 @@ const displayLog = (value: string) => value
   .replace(/\/Users\/[\w.-]+(?=\/)/g, "~")
   .replace(/^([bcdlps-][rwxstST-]{9}[@+]?\s+\d+\s+)\S+(?=\s+\S+\s+\d)/gm, "$1~");
 
+// agy reports only the path of a written file, so a file with no counts and no hunks has unknown line counts, not zero.
+const hasLineCounts = (file: { added: number; removed: number; hunks: string }) => file.added > 0 || file.removed > 0 || file.hunks !== "";
+
 function Disclosure({ label, children, failed = false }: { label: string; children: React.ReactNode; failed?: boolean }) {
   const [open, setOpen] = useState(failed);
   const id = useId();
@@ -122,12 +125,15 @@ function BlockContent({ block, fresh }: {
     case "brief": return <Brief block={block} />;
     case "commentary": return block.live && !block.text ? <LoadingLabel>{systemText(block.title)}</LoadingLabel> : <Disclosure label={`${t("思考")} · ${systemText(displayLog(block.title).replace(/^思考\s*·\s*/, ""))}`}><pre className="cs-output">{block.text ? <AppendedText text={displayLog(block.text)} fresh={fresh} /> : t("等待输出")}</pre></Disclosure>;
     case "command": return <Disclosure failed={block.exitCode !== 0} label={`${t("已运行")} ${displayLog(block.command)}${block.durationText ? ` · ${block.durationText}` : ""}${block.exitCode !== 0 ? ` · ${t("退出")} ${block.exitCode}` : ""}`}><pre className="cs-output">{displayLog(block.output) || t("无终端输出")}</pre></Disclosure>;
-    case "diff_group": return <Disclosure label={`${t("修改 {n} 个文件", { n: block.files.length })} +${block.files.reduce((n, f) => n + f.added, 0)} −${block.files.reduce((n, f) => n + f.removed, 0)}`}>
-      {block.files.map((file, index) => <div className="cs-diff-file" key={`${file.path}-${index}`}>
-        <div className="cs-diff-file-name">{displayLog(file.path)} <span>+{file.added} −{file.removed}</span></div>
-        <pre className="cs-output cs-diff-output">{displayLog(file.hunks).split("\n").map((line, i) => <span key={i} className={line.startsWith("+") ? "cs-diff-line is-added" : line.startsWith("-") ? "cs-diff-line is-removed" : "cs-diff-line"}>{line}{"\n"}</span>)}</pre>
-      </div>)}
-    </Disclosure>;
+    case "diff_group": {
+      const counted = block.files.every(hasLineCounts);
+      return <Disclosure label={`${t("修改 {n} 个文件", { n: block.files.length })}${counted ? ` +${block.files.reduce((n, f) => n + f.added, 0)} −${block.files.reduce((n, f) => n + f.removed, 0)}` : ""}`}>
+        {block.files.map((file, index) => <div className="cs-diff-file" key={`${file.path}-${index}`}>
+          <div className="cs-diff-file-name">{displayLog(file.path)} <span>{hasLineCounts(file) ? `+${file.added} −${file.removed}` : t("已修改")}</span></div>
+          {file.hunks ? <pre className="cs-output cs-diff-output">{displayLog(file.hunks).split("\n").map((line, i) => <span key={i} className={line.startsWith("+") ? "cs-diff-line is-added" : line.startsWith("-") ? "cs-diff-line is-removed" : "cs-diff-line"}>{line}{"\n"}</span>)}</pre> : null}
+        </div>)}
+      </Disclosure>;
+    }
     case "guard_notice": return <div className="cs-guard" role="status">
       <strong>{systemText(block.title)}</strong><p>{systemText(displayLog(block.message))}</p>
     </div>;
